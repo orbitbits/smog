@@ -16,8 +16,6 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      GNUPGHOME: ${{ runner.temp }}/gnupg
     outputs:
       version: ${{ steps.version.outputs.version }}
 
@@ -90,6 +88,7 @@ jobs:
       # ----- Permissions GNUPG -----
       - name: Setup GNUPG
         run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
           mkdir -p "$GNUPGHOME"
           chmod 700 "$GNUPGHOME"
 
