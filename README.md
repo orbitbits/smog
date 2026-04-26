@@ -15,7 +15,7 @@
 [![Installer](https://img.shields.io/badge/installer-script-blue)](https://github.com/evolvbits/smog/tree/main/installer)
 [![License](https://img.shields.io/badge/license-proprietary-red)](LICENSE)
 <!-- ![AUR version](https://img.shields.io/aur/version/smog-bin) -->
-![Size](https://img.shields.io/badge/size-2.1MB-blue)
+<!-- ![Size](https://img.shields.io/badge/size-2.1MB-blue) -->
 
 ## Introduction
 
