@@ -7,8 +7,11 @@
 Implemente essa feature pra mim.
 
 [] adicionar opção -f, --force, altera as permissões para poder escrever se necessário
+[] criar opção no installer/linux.sh de listar versões no repo "binaries" e instalar versão especifica
 
-[] O `smog` no momento é apenas um `file shredder`, mas agora quero evoluir ele para ser tambem um `disk wiper`, fazendo algo como o `dd` faz, `dd if=/dev/urandom of=/dev/sdX bs=1M` (mas usar RNG com Rust).
+[] atualizar __DOCS__ para nova forma de gists em pastas
+
+[*] O `smog` no momento é apenas um `file shredder`, mas agora quero evoluir ele para ser tambem um `disk wiper`, fazendo algo como o `dd` faz, `dd if=/dev/urandom of=/dev/sdX bs=1M` (mas usar RNG com Rust).
 
 Quero que tenha:
 
