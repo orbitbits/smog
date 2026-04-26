@@ -1,7 +1,9 @@
 use crate::config::{APP_NAME, SPACE};
 /// Clean operations for secure file and trash deletion.
 /// Handles UI selection, file collection and secure erase orchestration.
+use crate::disk::{self, WipeMode};
 use crate::icons::{Icon, IconType};
+use crate::sys_checks::ignore_superuser;
 use glob::glob;
 use indicatif::{ProgressBar, ProgressStyle};
 use nix::sys::signal::{Signal, kill};
@@ -159,23 +161,53 @@ fn dedupe_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
   unique
 }
 
-fn collect_target(path: &Path, files: &mut Vec<PathBuf>, directories: &mut Vec<PathBuf>) {
+#[derive(Default)]
+struct ResolvedTargets {
+  files: Vec<PathBuf>,
+  directories: Vec<PathBuf>,
+  block_devices: Vec<PathBuf>,
+}
+
+fn collect_target(
+  path: &Path,
+  files: &mut Vec<PathBuf>,
+  directories: &mut Vec<PathBuf>,
+  devices: &mut Vec<PathBuf>,
+) {
   if path.is_dir() {
     files.extend(collect_files_from_tree(path));
     directories.push(path.to_path_buf());
+  } else if disk::is_block_device(path) {
+    devices.push(path.to_path_buf());
   } else if path.is_file() {
     files.push(path.to_path_buf());
   }
 }
 
-fn resolve_targets(inputs: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+fn resolve_targets(inputs: &[String]) -> ResolvedTargets {
   let mut files = Vec::new();
   let mut directories = Vec::new();
+  let mut block_devices = Vec::new();
 
   for input in inputs {
     let literal_path = Path::new(input);
+
+    if literal_path == Path::new("/") {
+      println_safe!(
+        "{SPACE}{} {}",
+        Icon::new(IconType::Warning),
+        "Refusing to process '/'.".yellow()
+      );
+      continue;
+    }
+
     if literal_path.exists() {
-      collect_target(literal_path, &mut files, &mut directories);
+      collect_target(
+        literal_path,
+        &mut files,
+        &mut directories,
+        &mut block_devices,
+      );
       continue;
     }
 
@@ -193,7 +225,21 @@ fn resolve_targets(inputs: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
       Ok(matches) => {
         for matched_path in matches.flatten() {
           found_match = true;
-          collect_target(&matched_path, &mut files, &mut directories);
+          if matched_path == Path::new("/") {
+            println_safe!(
+              "{SPACE}{} {}",
+              Icon::new(IconType::Warning),
+              "Refusing to process '/'.".yellow()
+            );
+            continue;
+          }
+
+          collect_target(
+            &matched_path,
+            &mut files,
+            &mut directories,
+            &mut block_devices,
+          );
         }
       }
       Err(_) => {
@@ -215,7 +261,11 @@ fn resolve_targets(inputs: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     }
   }
 
-  (dedupe_paths(files), dedupe_paths(directories))
+  ResolvedTargets {
+    files: dedupe_paths(files),
+    directories: dedupe_paths(directories),
+    block_devices: dedupe_paths(block_devices),
+  }
 }
 
 fn shred_file_path(path: &Path, options: &shred::ShredOptions) -> bool {
@@ -419,13 +469,22 @@ fn finish(close_term: bool) {
   }
 }
 
-pub fn clean_paths(objs: &[String], iterations: &str, close_term: bool, confirm: bool) {
+pub fn clean_paths(
+  objs: &[String],
+  iterations: Option<&str>,
+  mode: Option<WipeMode>,
+  close_term: bool,
+  confirm: bool,
+) {
   init_thread_pool();
   let ui_mode = ui_mode();
 
   println_safe!("{SPACE}Scanning file(s)...");
-  let (files, directories) = resolve_targets(objs);
-  if files.is_empty() && directories.is_empty() {
+  let resolved = resolve_targets(objs);
+  if resolved.files.is_empty()
+    && resolved.directories.is_empty()
+    && resolved.block_devices.is_empty()
+  {
     println_safe!(
       "{SPACE}{} {}",
       Icon::new(IconType::Warning),
@@ -433,6 +492,46 @@ pub fn clean_paths(objs: &[String], iterations: &str, close_term: bool, confirm:
     );
     return;
   }
+
+  if !resolved.block_devices.is_empty() {
+    if !resolved.files.is_empty() || !resolved.directories.is_empty() {
+      println_safe!(
+        "{SPACE}{} {}",
+        Icon::new(IconType::Warning),
+        "Do not mix block devices with file/folder targets in the same command.".yellow()
+      );
+      return;
+    }
+
+    let mut completed = 0usize;
+    for device in resolved.block_devices {
+      match disk::wipe_block_device(&device, mode, iterations) {
+        Ok(true) => completed += 1,
+        Ok(false) => return,
+        Err(err) => {
+          println_safe!(
+            "{SPACE}{} {}",
+            Icon::new(IconType::Error),
+            format!("Disk wipe failed for {}: {err}", device.display()).red()
+          );
+          return;
+        }
+      }
+    }
+
+    println_safe!(
+      "{SPACE}{} {}",
+      Icon::new(IconType::Check),
+      format!("{completed} device(s) securely wiped.").green()
+    );
+    finish(close_term);
+    return;
+  }
+
+  ignore_superuser(&format!(
+    "{} cannot be run with superuser (root) with ID 0. Aborted!",
+    APP_NAME
+  ));
 
   let confirmed = confirm_or_return(
     confirm,
@@ -445,8 +544,9 @@ pub fn clean_paths(objs: &[String], iterations: &str, close_term: bool, confirm:
     return;
   }
 
-  let count = shred_files(&files, iterations, ui_mode);
-  for directory in directories {
+  let file_iterations = iterations.unwrap_or("3");
+  let count = shred_files(&resolved.files, file_iterations, ui_mode);
+  for directory in resolved.directories {
     let _ = delete_folders_empty(&directory, false);
   }
 
