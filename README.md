@@ -63,6 +63,8 @@ You can install without downloading anything by running the script directly from
 bash <(curl -fsSL {{ site.url }}/smog/installer/linux.sh)
 ```
 
+The installer downloads binaries from the public distribution branch `binaries` in `evolvbits/smog`.
+
 ## Usage
 
 You can use the built-in CLI options to target specific files, change iterations, or let it auto-clean all trash directories detected:
@@ -161,47 +163,15 @@ The binary will be located in `target/release/smog`.
 
 ## Verifying Binary Integrity
 
-For security-conscious users, we provide cryptographic signatures for all releases. This ensures that the binaries you download haven't been tampered with.
-
-### Prerequisites
-
-- GPG (GNU Privacy Guard) installed on your system
-- The project's public GPG key imported in your system's keyring
-
-### Importing the Public Key
-
-To verify signatures, you first need to import the project's public key:
+For each published version, the distribution bundle includes a `SHA256SUMS` file in the public binary channel.
 
 ```sh
-# Import the public key from a keyserver (e.g., keys.openpgp.org)
-gpg --keyserver keys.openpgp.org --recv-keys E6A5CC75350F3DCE
+# Example for version 0.1.0
+curl -fsSLO https://raw.githubusercontent.com/evolvbits/smog/binaries/v0.1.0/smog-0.1.0-linux-x86_64
+curl -fsSLO https://raw.githubusercontent.com/evolvbits/smog/binaries/v0.1.0/SHA256SUMS
 
-# Or, download our public key at https://github.com/evolvbits/pubkey/blob/main/pubkey.asc
-gpg --import pubkey.asc
-```
-
-### Verifying the Binary
-
-After downloading the binary and its signature file (`.asc`), verify the integrity:
-
-```sh
-# Download the binary and signature
-# Example: smog-0.1.0-x86_64 and SHA256SUMS.asc
-
-# Verify the SHA256SUMS signature
-gpg --verify SHA256SUMS.asc
-
-# If valid, verify the binary against the checksums
 sha256sum -c SHA256SUMS
-
-# Both commands should show "Good signature" and "OK"
 ```
-
-### What This Ensures
-
-- **Authenticity**: The release was created by project maintainers (verified by GPG signature)
-- **Integrity**: The binary hasn't been modified or corrupted (verified by SHA256 checksum)
-- **Non-Repudiation**: The maintainers can be held accountable for releases
 
 ## Uninstall
 
