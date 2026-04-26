@@ -29,9 +29,29 @@ With `smog`, you can:
 
 `Smog` doesn't just erase the past. It **vaporizes it into a toxic fog for any data recovery specialist**.
 
+## Overview
+
+`smog` is a command‑line utility for controlled data overwriting across files, directories, free space, and entire storage devices.
+
+While common deletion mechanisms remove only filesystem references, `smog` operates at the data layer by performing repeated overwrite passes intended to eliminate recoverable remnants from the underlying storage medium. Its purpose is to reduce the feasibility of practical forensic recovery through deterministic, operator‑controlled overwrite procedures.
+
+The tool is designed around explicit execution and observable behavior. Each operation targets specific paths or devices, applies a defined number of overwrite iterations, and provides progress feedback so the operator can verify that the destruction process has been completed as intended.
+
+`smog` supports:
+
+- Secure overwriting of individual files and directory trees
+- Free space wiping to remove traces of previously deleted data
+- Full device wiping using the same overwrite methodology
+- Configurable iteration counts to match different sensitivity requirements
+- Terminal‑based progress output or optional GUI feedback
+
+`smog` is intended for environments where sensitive data must be removed with stronger guarantees than standard deletion provides, without relying on implicit behavior or opaque utilities.
+
+The objective is not file removal, but data neutralization through entropy‑driven overwriting.
+
 ## Requirements
 
-Before configuring and executing `smog`, ensure Rust is installed. `zenity` is optional and only required when using `SMOG_USE_ZENITY=1`.
+`smog` uses `zenity` for window display, so `zenity` is optional and only required when using `SMOG_USE_ZENITY=1`.
 
 ## Install
 
@@ -40,23 +60,24 @@ Before configuring and executing `smog`, ensure Rust is installed. `zenity` is o
 You can install without downloading anything by running the script directly from the official repository:
 
 ```sh
-bash <(curl -fsSL https://evolvbits.github.io/smog/linux.sh)
+bash <(curl -fsSL {{ site.url }}/smog/installer/linux.sh)
 ```
 
 ## Usage
 
 You can use the built-in CLI options to target specific files, change iterations, or let it auto-clean all trash directories detected:
 
-```sh
-smog [OPTIONS] [TARGET]
+```text
+smog [OPTIONS] [TARGETS]...
 ```
 
 ### Options
 
-- `[TARGET]`: file or folder path to remove securely
+- `[TARGETS]...`: one or more files/folders/glob patterns (for example `*.txt` or `my/folder/*.txt`)
 - `--trash`: empty the trash securely
 - `--confirm`: ask for confirmation before removing
-- `-n, --iterations <N>`: replaces N times instead of 3, the default [default: 3]
+- `-n, --iterations <N>`: overwrite iterations (`3` by default for files/folders and `1` for block devices)
+- `--mode <MODE>`: block device mode (`overwrite` or `discard`, default is internal `auto`)
 - `-k, --kill`: safely remove and close the terminal (terminal only)
 - `-c, --credits`: show credits
 - `-V, --version`: display the version
@@ -70,16 +91,62 @@ smog file.txt
 # Remove folder with confirmation
 smog my_folder --confirm
 
+# Remove files in batch using glob patterns
+smog '*.txt'
+smog 'my/folder/*.txt'
+
 # Empty trash without confirmation
 smog --trash
 
 # Empty trash with confirmation
 smog --trash --confirm
+
+# Wipe block device (root only, mode auto)
+sudo smog /dev/sdX
+
+# Force device wipe mode
+sudo smog /dev/sdX --mode overwrite
+sudo smog /dev/sdX --mode discard
 ```
+
+### Disk Wiper Safety Model
+
+When the target is a block device, `smog` runs in disk-wipe mode with strict safeguards:
+
+- Requires root privileges for device wipe operations
+- Uses `auto` mode internally when `--mode` is not specified:
+  - HDD: `overwrite`
+  - SSD: `discard` (with fallback to overwrite when discard is unavailable)
+- Requires explicit destructive confirmation:
+  - `Type "WIPE /dev/sdX" to continue`
+- Refuses dangerous targets:
+  - refuses `/`
+  - refuses devices that appear to back the current root filesystem
+- Prints technical warning for discard behavior:
+  - `Warning: discard support may vary depending on device.`
 
 ### Environment Variables
 
-See [ENVIRONMENT.md](ENVIRONMENT.md) for details on environment variables to control the UI and progress bar.
+`smog` supports the following environment variables to control its user interface and progress bar behavior:
+
+- `SMOG_USE_ZENITY=1`: Use Zenity dialogs for confirmation and progress (GUI mode)
+- `SMOG_USE_PROGRESSBAR=1`: Use only one terminal progress bar from `indicatif`, based on the total number of files
+
+If `SMOG_USE_PROGRESSBAR=1` is set, it takes precedence over `SMOG_USE_ZENITY=1`.
+Without `SMOG_USE_PROGRESSBAR=1`, the default terminal progress remains:
+
+```text
+smog: file.txt ▓▓▓▓▓▓▓▓▓▓  100%
+```
+
+### Example Usage
+
+```sh
+SMOG_USE_ZENITY=1 smog ~/my_folder
+SMOG_USE_PROGRESSBAR=1 smog ~/my_folder
+```
+
+These variables are optional and can be set for a better user experience. See `smog --help` for more details.
 
 ## Building from Source
 
@@ -92,26 +159,64 @@ cargo build --release
 
 The binary will be located in `target/release/smog`.
 
-## Verifying Releases
+## Verifying Binary Integrity
 
-All binaries are signed and can be verified.
-See [SECURITY.md](SECURITY.md) for full verification instructions.
+For security-conscious users, we provide cryptographic signatures for all releases. This ensures that the binaries you download haven't been tampered with.
+
+### Prerequisites
+
+- GPG (GNU Privacy Guard) installed on your system
+- The project's public GPG key imported in your system's keyring
+
+### Importing the Public Key
+
+To verify signatures, you first need to import the project's public key:
+
+```sh
+# Import the public key from a keyserver (e.g., keys.openpgp.org)
+gpg --keyserver keys.openpgp.org --recv-keys E6A5CC75350F3DCE
+
+# Or, download our public key at https://github.com/evolvbits/pubkey/blob/main/pubkey.asc
+gpg --import pubkey.asc
+```
+
+### Verifying the Binary
+
+After downloading the binary and its signature file (`.asc`), verify the integrity:
+
+```sh
+# Download the binary and signature
+# Example: smog-0.1.0-x86_64 and SHA256SUMS.asc
+
+# Verify the SHA256SUMS signature
+gpg --verify SHA256SUMS.asc
+
+# If valid, verify the binary against the checksums
+sha256sum -c SHA256SUMS
+
+# Both commands should show "Good signature" and "OK"
+```
+
+### What This Ensures
+
+- **Authenticity**: The release was created by project maintainers (verified by GPG signature)
+- **Integrity**: The binary hasn't been modified or corrupted (verified by SHA256 checksum)
+- **Non-Repudiation**: The maintainers can be held accountable for releases
 
 ## Uninstall
 
 Uninstalling is as easy as installing, just use the `--uninstall` flag:
 
 ```sh
-bash <(curl -fsSL https://evolvbits.github.io/smog/linux.sh) --uninstall
+bash <(curl -fsSL {{ site.url }}/smog/installer/linux.sh) --uninstall
 ```
 
 ## Community
 
-- [Changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md)
-- [Code of Conduct](CODE_OF_CONDUCT.md)
-- [License](LICENSE)
+- [Contributing](https://github.com/evolvbits/smog/blob/main/CONTRIBUTING.md){:target="_blank"}
+- [Trademark Policy](https://github.com/evolvbits/smog/blob/main/TRADEMARK_POLICY.md){:target="_blank"}
+- [License](https://github.com/evolvbits/smog/blob/main/LICENSE){:target="_blank"}
 
 ---
 
-© [Evolvbits](https://evolvbits.github.io) - All rights reserved.
+© [Evolvbits]({{ site.url }}) - All rights reserved.

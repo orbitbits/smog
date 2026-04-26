@@ -1,5 +1,6 @@
 mod clean;
 mod config;
+mod disk;
 mod file_utils;
 mod icons;
 mod macros;
@@ -10,9 +11,25 @@ mod trash_utils;
 
 use crate::clean::{clean_paths, clean_trash};
 use crate::config::{APP_NAME, SPACE, credits_string};
+use crate::disk::WipeMode;
 use crate::output::println_safe;
 use crate::sys_checks::{ignore_superuser, verify_dependencies, verify_os};
-use clap::{ArgAction, Parser};
+use clap::{ArgAction, Parser, ValueEnum};
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliDiskMode {
+  Overwrite,
+  Discard,
+}
+
+impl From<CliDiskMode> for WipeMode {
+  fn from(value: CliDiskMode) -> Self {
+    match value {
+      CliDiskMode::Overwrite => Self::Overwrite,
+      CliDiskMode::Discard => Self::Discard,
+    }
+  }
+}
 
 #[derive(Parser)]
 #[command(
@@ -28,6 +45,8 @@ EXAMPLES:
     smog my_folder --confirm  Remove folder with confirmation prompt
     smog '*.txt'              Remove all .txt files in the current directory
     smog 'my/folder/*.txt'    Remove all .txt files from my/folder
+    smog /dev/sdX             Securely wipe a block device (root only)
+    smog /dev/sdX --mode discard
 
 ENVIRONMENT VARIABLES:
     SMOG_USE_ZENITY=1         Always use Zenity dialogs for confirmation and progress (GUI mode)
@@ -47,10 +66,16 @@ struct Cli {
   #[arg(
     short = 'n',
     long = "iterations",
-    default_value = "3",
-    help = "replaces N times instead of 3, the default"
+    help = "number of overwrite iterations (default: 3 for files, 1 for block devices)"
   )]
-  iterations: String,
+  iterations: Option<String>,
+
+  #[arg(
+    long = "mode",
+    value_enum,
+    help = "block device wipe mode: overwrite or discard (default: auto)"
+  )]
+  mode: Option<CliDiskMode>,
 
   #[arg(short = 'k', long = "kill", action = ArgAction::SetTrue, help = "safely remove and close the terminal (terminal only)")]
   kill: bool,
@@ -62,10 +87,6 @@ struct Cli {
 fn main() {
   verify_os(&format!(
     "{} is only compatible with \"posix\" systems.",
-    APP_NAME
-  ));
-  ignore_superuser(&format!(
-    "{} cannot be run with superuser (root) with ID 0. Aborted!",
     APP_NAME
   ));
 
@@ -83,11 +104,25 @@ fn main() {
     return;
   }
 
-  println_safe!("{SPACE}{} — {}", APP_NAME, "Secure File Deletion");
+  println_safe!("{SPACE}{} — {}", APP_NAME, "Secure Data Erasure");
   if cli.trash {
-    clean_trash(&cli.iterations, cli.kill, cli.confirm);
+    ignore_superuser(&format!(
+      "{} cannot empty trash as superuser (root). Aborted!",
+      APP_NAME
+    ));
+    clean_trash(
+      cli.iterations.as_deref().unwrap_or("3"),
+      cli.kill,
+      cli.confirm,
+    );
   } else if !cli.targets.is_empty() {
-    clean_paths(&cli.targets, &cli.iterations, cli.kill, cli.confirm);
+    clean_paths(
+      &cli.targets,
+      cli.iterations.as_deref(),
+      cli.mode.map(Into::into),
+      cli.kill,
+      cli.confirm,
+    );
   } else {
     eprintln_safe!("Error: Provide at least one file/folder path (or glob) or use --trash");
     std::process::exit(1);

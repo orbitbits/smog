@@ -42,21 +42,31 @@ Detected block device: /dev/sdX (SSD)
 Selected mode: discard
 
 This will PERMANENTLY ERASE all data on this device.
+This action is irreversible.
 
 Type "WIPE /dev/sdX" to continue:
 ```
 
+Exemplo de validação:
+
+```
+let expected = format!("WIPE {}", device);
+if input.trim() != expected {
+  abort();
+}
+```
+
 Pequeno alerta técnico:
 
-Mesmo com discard:
+Mesmo com a opção `discard`:
+
 - nem todos SSDs respeitam corretamente
 - pode depender de firmware
 - alguns dispositivos USB ignoram
 
-Então ideal: `Warning: discard support may vary depending on device.`
+Então ideal é mostrar: `Warning: discard support may vary depending on device.`
 
 Pseudos de exemplo:
-
 
 Pseudo 1 - Lógica para auto, overwrite e discard:
 
