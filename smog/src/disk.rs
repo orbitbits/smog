@@ -124,6 +124,8 @@ pub fn wipe_block_device(
     selected_mode = WipeMode::Overwrite;
   }
 
+  // TODO: Experimental
+  println_safe!("[EXPERIMENTAL]");
   println_safe!(
     "{SPACE}Detected block device: {} ({})",
     device.display(),

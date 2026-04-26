@@ -5,7 +5,7 @@ mod file_utils;
 mod icons;
 mod macros;
 mod output;
-pub mod shred; // New modularized shred subsystem
+pub mod shred;
 mod sys_checks;
 mod trash_utils;
 
@@ -39,14 +39,14 @@ impl From<CliDiskMode> for WipeMode {
   about = config::APP_DESCRIPTION,
   after_help = "\
 EXAMPLES:
-    smog --trash              Empty the trash without confirmation
-    smog --trash --confirm    Empty the trash with confirmation prompt
-    smog file.txt             Remove file.txt without confirmation
-    smog my_folder --confirm  Remove folder with confirmation prompt
-    smog '*.txt'              Remove all .txt files in the current directory
-    smog 'my/folder/*.txt'    Remove all .txt files from my/folder
-    smog /dev/sdX             Securely wipe a block device (root only)
-    smog /dev/sdX --mode discard
+    $ smog --trash              Empty the trash without confirmation
+    $ smog --trash --confirm    Empty the trash with confirmation prompt
+    $ smog file.txt             Remove file.txt without confirmation
+    $ smog my_folder --confirm  Remove folder with confirmation prompt
+    $ smog '*.txt'              Remove all .txt files in the current directory
+    $ smog 'my/folder/*.txt'    Remove all .txt files from my/folder
+    # smog /dev/sdX             Securely wipe a block device (root only) [EXPERIMENTAL]
+    # smog /dev/sdX --mode discard
 
 ENVIRONMENT VARIABLES:
     SMOG_USE_ZENITY=1         Always use Zenity dialogs for confirmation and progress (GUI mode)
