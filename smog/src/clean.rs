@@ -245,11 +245,12 @@ fn shred_files_with_zenity_parallel(
     let mut processed_files = Vec::with_capacity(total);
 
     for (index, (file, success)) in rx.into_iter().enumerate() {
-      let percent = if total == 0 {
-        100
-      } else {
-        ((index + 1) * 100 / total).min(100)
-      };
+      let percent = (index + 1)
+        .saturating_mul(100)
+        .checked_div(total)
+        .unwrap_or(100)
+        .min(100);
+
       let file_str = file.to_str().unwrap_or("");
       let message = format!("[# {}/{}] {}", index + 1, total, file_str);
 
