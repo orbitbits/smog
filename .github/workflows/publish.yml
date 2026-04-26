@@ -29,5 +29,6 @@ jobs:
 
             Download the binary for Linux x86_64 below.
           files: dist/*
+          token: ${{ secrets.PUBLIC_REPO_TOKEN }}
         env:
           GITHUB_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
