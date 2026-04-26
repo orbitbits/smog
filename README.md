@@ -110,14 +110,14 @@ smog --trash
 smog --trash --confirm
 
 # Wipe block device (root only, mode auto)
-sudo smog /dev/sdX
+sudo smog /dev/sdX # EXPERIMENTAL
 
 # Force device wipe mode
-sudo smog /dev/sdX --mode overwrite
-sudo smog /dev/sdX --mode discard
+sudo smog /dev/sdX --mode overwrite # EXPERIMENTAL
+sudo smog /dev/sdX --mode discard # EXPERIMENTAL
 ```
 
-### Disk Wiper Safety Model
+### Disk Wiper Safety Model [EXPERIMENTAL]
 
 When the target is a block device, `smog` runs in disk-wipe mode with strict safeguards:
 
@@ -155,17 +155,6 @@ SMOG_USE_PROGRESSBAR=1 smog ~/my_folder
 ```
 
 These variables are optional and can be set for a better user experience. See `smog --help` for more details.
-
-## Building from Source
-
-- [Rust](https://rust-lang.org/learn/get-started/) >= 1.85
-
-```sh
-git clone https://github.com/evolvbits/smog.git; cd smog
-cargo build --release
-```
-
-The binary will be located in `target/release/smog`.
 
 ## Verifying Binary Integrity
 
