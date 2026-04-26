@@ -5,6 +5,7 @@ smog
 dialoguer
 zenity
 evolvbits
+brightgreen
 libc
 softprops
 pinentry
