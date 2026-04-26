@@ -8,7 +8,7 @@ pub mod shred; // New modularized shred subsystem
 mod sys_checks;
 mod trash_utils;
 
-use crate::clean::{clean_path, clean_trash};
+use crate::clean::{clean_paths, clean_trash};
 use crate::config::{APP_NAME, SPACE, credits_string};
 use crate::output::println_safe;
 use crate::sys_checks::{ignore_superuser, verify_dependencies, verify_os};
@@ -26,6 +26,8 @@ EXAMPLES:
     smog --trash --confirm    Empty the trash with confirmation prompt
     smog file.txt             Remove file.txt without confirmation
     smog my_folder --confirm  Remove folder with confirmation prompt
+    smog '*.txt'              Remove all .txt files in the current directory
+    smog 'my/folder/*.txt'    Remove all .txt files from my/folder
 
 ENVIRONMENT VARIABLES:
     SMOG_USE_ZENITY=1         Always use Zenity dialogs for confirmation and progress (GUI mode)
@@ -33,8 +35,8 @@ ENVIRONMENT VARIABLES:
 \nNote: These variables are optional and can be set for a better user experience."
 )]
 struct Cli {
-  #[arg(help = "file or folder path to remove securely")]
-  target: Option<String>,
+  #[arg(help = "file/folder path or glob pattern(s) to remove securely", num_args = 1..)]
+  targets: Vec<String>,
 
   #[arg(long = "trash", action = ArgAction::SetTrue, help = "empty the trash securely")]
   trash: bool,
@@ -84,10 +86,10 @@ fn main() {
   println_safe!("{SPACE}{} — {}", APP_NAME, "Secure File Deletion");
   if cli.trash {
     clean_trash(&cli.iterations, cli.kill, cli.confirm);
-  } else if let Some(p) = cli.target {
-    clean_path(&p, &cli.iterations, cli.kill, cli.confirm);
+  } else if !cli.targets.is_empty() {
+    clean_paths(&cli.targets, &cli.iterations, cli.kill, cli.confirm);
   } else {
-    eprintln_safe!("Error: Either provide a file/folder path or use --trash");
+    eprintln_safe!("Error: Provide at least one file/folder path (or glob) or use --trash");
     std::process::exit(1);
   }
 }

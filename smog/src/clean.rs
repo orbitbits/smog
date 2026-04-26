@@ -2,12 +2,14 @@ use crate::config::{APP_NAME, SPACE};
 /// Clean operations for secure file and trash deletion.
 /// Handles UI selection, file collection and secure erase orchestration.
 use crate::icons::{Icon, IconType};
+use glob::glob;
 use indicatif::{ProgressBar, ProgressStyle};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::getppid;
 use owo_colors::OwoColorize;
 use rayon::ThreadPoolBuilder;
 use rayon::prelude::*;
+use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -135,6 +137,85 @@ fn collect_files_from_tree(dir: &Path) -> Vec<PathBuf> {
     .filter(|entry| entry.file_type().is_file())
     .map(|entry| entry.path().to_path_buf())
     .collect()
+}
+
+fn is_glob_pattern(value: &str) -> bool {
+  value
+    .chars()
+    .any(|c| matches!(c, '*' | '?' | '[' | ']' | '{' | '}'))
+}
+
+fn dedupe_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+  let mut seen = HashSet::new();
+  let mut unique = Vec::new();
+
+  for path in paths {
+    let key = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    if seen.insert(key) {
+      unique.push(path);
+    }
+  }
+
+  unique
+}
+
+fn collect_target(path: &Path, files: &mut Vec<PathBuf>, directories: &mut Vec<PathBuf>) {
+  if path.is_dir() {
+    files.extend(collect_files_from_tree(path));
+    directories.push(path.to_path_buf());
+  } else if path.is_file() {
+    files.push(path.to_path_buf());
+  }
+}
+
+fn resolve_targets(inputs: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+  let mut files = Vec::new();
+  let mut directories = Vec::new();
+
+  for input in inputs {
+    let literal_path = Path::new(input);
+    if literal_path.exists() {
+      collect_target(literal_path, &mut files, &mut directories);
+      continue;
+    }
+
+    if !is_glob_pattern(input) {
+      println_safe!(
+        "{SPACE}{} {}",
+        Icon::new(IconType::Warning),
+        format!("Path not found: {input}").yellow()
+      );
+      continue;
+    }
+
+    let mut found_match = false;
+    match glob(input) {
+      Ok(matches) => {
+        for matched_path in matches.flatten() {
+          found_match = true;
+          collect_target(&matched_path, &mut files, &mut directories);
+        }
+      }
+      Err(_) => {
+        println_safe!(
+          "{SPACE}{} {}",
+          Icon::new(IconType::Warning),
+          format!("Invalid glob pattern: {input}").yellow()
+        );
+        continue;
+      }
+    }
+
+    if !found_match {
+      println_safe!(
+        "{SPACE}{} {}",
+        Icon::new(IconType::Warning),
+        format!("No files match pattern: {input}").yellow()
+      );
+    }
+  }
+
+  (dedupe_paths(files), dedupe_paths(directories))
 }
 
 fn shred_file_path(path: &Path, options: &shred::ShredOptions) -> bool {
@@ -338,9 +419,20 @@ fn finish(close_term: bool) {
   }
 }
 
-pub fn clean_path(obj: &str, iterations: &str, close_term: bool, confirm: bool) {
+pub fn clean_paths(objs: &[String], iterations: &str, close_term: bool, confirm: bool) {
   init_thread_pool();
   let ui_mode = ui_mode();
+
+  println_safe!("{SPACE}Scanning file(s)...");
+  let (files, directories) = resolve_targets(objs);
+  if files.is_empty() && directories.is_empty() {
+    println_safe!(
+      "{SPACE}{} {}",
+      Icon::new(IconType::Warning),
+      "No valid target found.".yellow()
+    );
+    return;
+  }
 
   let confirmed = confirm_or_return(
     confirm,
@@ -353,47 +445,18 @@ pub fn clean_path(obj: &str, iterations: &str, close_term: bool, confirm: bool) 
     return;
   }
 
-  println_safe!("{SPACE}Scanning file(s)...");
-
-  let path = Path::new(obj);
-  if !path.exists() {
-    println_safe!(
-      "{SPACE}{} {}",
-      Icon::new(IconType::Warning),
-      "Path not found.".yellow()
-    );
-    return;
+  let count = shred_files(&files, iterations, ui_mode);
+  for directory in directories {
+    let _ = delete_folders_empty(&directory, false);
   }
 
-  let success = if path.is_dir() {
-    let files = collect_files_from_tree(path);
-    let result = Some(shred_files(&files, iterations, ui_mode));
-
-    if result.is_some() {
-      let _ = delete_folders_empty(path, false);
-    }
-    result
-  } else if path.is_file() {
-    let files = vec![path.to_path_buf()];
-    Some(shred_files(&files, iterations, ui_mode))
-  } else {
-    None
-  };
-
-  match success {
-    Some(count) => {
-      println_safe!(
-        "{SPACE}{} {} {}",
-        Icon::new(IconType::Check),
-        count.to_string().green(),
-        "file(s) securely deleted. No traces.".green()
-      );
-      finish(close_term);
-    }
-    None => {
-      print_canceled();
-    }
-  }
+  println_safe!(
+    "{SPACE}{} {} {}",
+    Icon::new(IconType::Check),
+    count.to_string().green(),
+    "file(s) securely deleted. No traces.".green()
+  );
+  finish(close_term);
 }
 
 pub fn clean_trash(iterations: &str, close_term: bool, confirm: bool) {

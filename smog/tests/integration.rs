@@ -64,6 +64,49 @@ fn test_smog_folder() {
 }
 
 #[test]
+fn test_smog_glob_pattern_for_txt_files() {
+  let dir = tempdir().unwrap();
+  let txt_file_1 = dir.path().join("a.txt");
+  let txt_file_2 = dir.path().join("b.txt");
+  let keep_file = dir.path().join("keep.log");
+  fs::write(&txt_file_1, "secret content 1").unwrap();
+  fs::write(&txt_file_2, "secret content 2").unwrap();
+  fs::write(&keep_file, "keep me").unwrap();
+
+  let exe = env!("CARGO_BIN_EXE_smog");
+  let pattern = format!("{}/*.txt", dir.path().display());
+  let status = Command::new(exe)
+    .arg(&pattern)
+    .status()
+    .expect("Failed to execute smog with glob pattern");
+
+  assert!(status.success());
+  assert!(!txt_file_1.exists());
+  assert!(!txt_file_2.exists());
+  assert!(keep_file.exists());
+}
+
+#[test]
+fn test_smog_multiple_targets() {
+  let dir = tempdir().unwrap();
+  let file_a = dir.path().join("alpha.txt");
+  let file_b = dir.path().join("beta.txt");
+  fs::write(&file_a, "alpha").unwrap();
+  fs::write(&file_b, "beta").unwrap();
+
+  let exe = env!("CARGO_BIN_EXE_smog");
+  let status = Command::new(exe)
+    .arg(file_a.to_str().unwrap())
+    .arg(file_b.to_str().unwrap())
+    .status()
+    .expect("Failed to execute smog with multiple targets");
+
+  assert!(status.success());
+  assert!(!file_a.exists());
+  assert!(!file_b.exists());
+}
+
+#[test]
 fn test_default_progressbar_output() {
   let dir = tempdir().unwrap();
   let file_path = dir.path().join("test_file_default_progress.txt");
