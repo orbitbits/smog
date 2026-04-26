@@ -68,11 +68,27 @@ jobs:
           cargo build --release
           cp target/release/smog dist/smog-${{ steps.version.outputs.version }}-linux-x86_64
 
-      # ----- SHA256 -----
-      - name: SHA256
+      # ----- IMPORT GPG KEY -----
+      # KEY_ID is key public.asc EvolvBits
+      - name: Import GPG key
+        run: |
+          echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
+
+      - name: Trust GPG key
+        run: |
+          KEY_ID=E6A5CC75350F3DCE
+          echo -e "5\ny\n" | gpg --command-fd 0 --batch --yes --edit-key $KEY_ID trust          
+
+      # ----- SHA256 + SIGN -----
+      - name: SHA256 + Sign
         run: |
           cd dist
           sha256sum smog* > SHA256SUMS
+
+          gpg --batch --yes --armor \
+            --pinentry-mode loopback \
+            --passphrase "${{ secrets.GPG_PASSPHRASE }}" \
+            --detach-sign SHA256SUMS
 
       # ----- Save the dist file for the publish job -----
       - name: Upload dist artifact
