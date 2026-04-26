@@ -7,7 +7,7 @@
 
 <h1 align="center">Turn data into unreadable noise.</h1>
 
-![CI](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/evolvbits/7063a5c9dcdef72c95ee28b3b80cb3ef/raw/smog-ci.json)
+![CI](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/williamcanin/7063a5c9dcdef72c95ee28b3b80cb3ef/raw/smog-ci.json)
 [![CI](https://github.com/evolvbits/smog-src/actions/workflows/ci.yml/badge.svg)](https://github.com/evolvbits/smog-src/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/Rust-built-orange)
 
