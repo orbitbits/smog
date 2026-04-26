@@ -10,8 +10,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
     steps:
       - uses: actions/checkout@v4
+
+      - name: Get version
+        id: version
+        run: |
+          VERSION=$(grep '^version' Cargo.toml | head -1 | cut -d '"' -f2)
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -30,23 +39,45 @@ jobs:
         working-directory: ./smog
         run: cargo test
 
-  # ----- Update badges in public repo -----
-  update_badge:
+  # ----- Update badges (Gist) -----
+  update_badges:
     needs: test
     runs-on: ubuntu-latest
-    if: always()
+    if: always() && github.event_name == 'push'
+
     steps:
-      - name: Update badge status
+      - name: Set status
+        id: status
         run: |
-          STATUS=${{ needs.test.result == 'success' && 'passing' || 'failing' }}
-          COLOR=${{ needs.test.result == 'success' && 'brightgreen' || 'red' }}
+          if [ "${{ needs.test.result }}" = "success" ]; then
+            echo "status=passing" >> $GITHUB_OUTPUT
+            echo "color=brightgreen" >> $GITHUB_OUTPUT
+          else
+            echo "status=failed" >> $GITHUB_OUTPUT
+            echo "color=critical" >> $GITHUB_OUTPUT
+          fi
 
-          curl -s -X PATCH \
-            -H "Authorization: token ${{ secrets.GIST_TOKEN }}" \
-            -H "Content-Type: application/json" \
-            -d "{\"files\":{\"smog-ci.json\":{\"content\":\"{\\\"schemaVersion\\\":1,\\\"label\\\":\\\"ci\\\",\\\"message\\\":\\\"$STATUS\\\",\\\"color\\\":\\\"$COLOR\\\"}\"}}}" \
-            https://api.github.com/gists/SEU_GIST_ID
+      - name: Update badge (CI + version)
+        run: |
+          curl -f -s -X PATCH \
+          -H "Authorization: token ${{ secrets.GIST_TOKEN }}" \
+          -H "Content-Type: application/json" \
+          -d "{
+            \"files\": {
+              \"smog-ci.json\": {
+                \"content\": \"{\\\"schemaVersion\\\":1,\\\"label\\\":\\\"ci\\\",\\\"message\\\":\\\"${{ steps.status.outputs.status }}\\\",\\\"color\\\":\\\"${{ steps.status.outputs.color }}\\\"}\"
+              },
+              \"smog-version.json\": {
+                \"content\": \"{\\\"schemaVersion\\\":1,\\\"label\\\":\\\"version\\\",\\\"message\\\":\\\"v${{ needs.test.outputs.version }}\\\",\\\"color\\\":\\\"blue\\\"}\"
+              },
+              \"smog-target.json\": {
+                \"content\": \"{\\\"schemaVersion\\\":1,\\\"label\\\":\\\"target\\\",\\\"message\\\":\\\"linux-x86_64\\\",\\\"color\\\":\\\"informational\\\"}\"
+              }
+            }
+          }" \
+          https://api.github.com/gists/9cd2e99c8f6108b24fb04994bfe37644
 
+  # ----- Release pipeline -----
   release_job:
     needs: test
     if: github.ref == 'refs/heads/main'
