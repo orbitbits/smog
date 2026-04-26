@@ -1,0 +1,14 @@
+stages:
+  - test
+
+test:
+  stage: test
+  image: rust:latest
+  script:
+    - rustup component add clippy rustfmt
+    - cargo fmt --all -- --check
+    - cargo clippy -- -D warnings
+    - cargo test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"

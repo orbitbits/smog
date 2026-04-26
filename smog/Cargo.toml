@@ -1,0 +1,33 @@
+
+[package]
+name = "smog"
+version.workspace = true
+description.workspace = true
+repository.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[package.metadata]
+copyright_year = "2026"
+maintainer = "EvolvBits"
+
+[dependencies]
+getrandom = { workspace = true }
+clap = { workspace = true }
+dirs = { workspace = true }
+libc = { workspace = true }
+nix = { workspace = true }
+rand = { workspace = true }
+rayon = { workspace = true }
+tokio = { workspace = true }
+walkdir = { workspace = true }
+lazy_static = { workspace = true }
+indicatif = { workspace = true }
+atty = { workspace = true }
+num_cpus = { workspace = true }
+owo-colors = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.27.0"

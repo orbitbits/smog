@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [ "master", "main" ]
+  pull_request:
+    branches: [ "master", "main" ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt, clippy
+
+    - name: Run fmt
+      working-directory: ./smog
+      run: cargo fmt --all -- --check
+
+    - name: Run clippy
+      working-directory: ./smog
+      run: cargo clippy -- -D warnings
+
+    - name: Run tests
+      working-directory: ./smog
+      run: cargo test

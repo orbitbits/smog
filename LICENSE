@@ -1,0 +1,40 @@
+SPDX-License-Identifier: LicenseRef-Smog-Binary
+
+Smog Binary License
+===================
+
+Copyright (c) 2026 EvolvBits <https://evolvbits.github.io>
+All rights reserved.
+
+This software is proprietary. The source code is not publicly available.
+
+Permission is granted to any person to download, install, use, and
+redistribute the unmodified Smog binary, subject to the following conditions:
+
+1. The software must be distributed in its original, unmodified form.
+2. This license and all copyright notices must be included.
+3. Redistribution may occur through third-party platforms, including
+   package managers such as the Arch User Repository (AUR).
+
+Restrictions
+------------
+
+You may not:
+
+* Reverse engineer, decompile, or disassemble the software, except where
+  permitted by applicable law
+* Modify or create derivative works of the software
+* Misrepresent the origin of the software
+
+Ownership
+---------
+
+Smog and all associated intellectual property remain the exclusive property
+of EvolvBits.
+
+Disclaimer
+----------
+
+The software is provided "as is", without warranty of any kind, express or
+implied. In no event shall the authors be liable for any claim, damages or
+other liability arising from its use.

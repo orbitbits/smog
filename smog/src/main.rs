@@ -1,0 +1,93 @@
+mod clean;
+mod config;
+mod file_utils;
+mod icons;
+mod macros;
+mod output;
+pub mod shred; // New modularized shred subsystem
+mod sys_checks;
+mod trash_utils;
+
+use crate::clean::{clean_path, clean_trash};
+use crate::config::{APP_NAME, SPACE, credits_string};
+use crate::output::println_safe;
+use crate::sys_checks::{ignore_superuser, verify_dependencies, verify_os};
+use clap::{ArgAction, Parser};
+
+#[derive(Parser)]
+#[command(
+  name = config::APP_NAME,
+  version = config::APP_VERSION,
+  author = config::APP_AUTHOR,
+  about = config::APP_DESCRIPTION,
+  after_help = "\
+EXAMPLES:
+    smog --trash              Empty the trash without confirmation
+    smog --trash --confirm    Empty the trash with confirmation prompt
+    smog file.txt             Remove file.txt without confirmation
+    smog my_folder --confirm  Remove folder with confirmation prompt
+
+ENVIRONMENT VARIABLES:
+    SMOG_USE_ZENITY=1         Always use Zenity dialogs for confirmation and progress (GUI mode)
+    SMOG_USE_PROGRESSBAR=1    Force one indicatif progress bar for the total number of files
+\nNote: These variables are optional and can be set for a better user experience."
+)]
+struct Cli {
+  #[arg(help = "file or folder path to remove securely")]
+  target: Option<String>,
+
+  #[arg(long = "trash", action = ArgAction::SetTrue, help = "empty the trash securely")]
+  trash: bool,
+
+  #[arg(long = "confirm", action = ArgAction::SetTrue, help = "ask for confirmation before removing")]
+  confirm: bool,
+
+  #[arg(
+    short = 'n',
+    long = "iterations",
+    default_value = "3",
+    help = "replaces N times instead of 3, the default"
+  )]
+  iterations: String,
+
+  #[arg(short = 'k', long = "kill", action = ArgAction::SetTrue, help = "safely remove and close the terminal (terminal only)")]
+  kill: bool,
+
+  #[arg(short = 'c', long = "credits", action = ArgAction::SetTrue, help = "show credits")]
+  credits: bool,
+}
+
+fn main() {
+  verify_os(&format!(
+    "{} is only compatible with \"posix\" systems.",
+    APP_NAME
+  ));
+  ignore_superuser(&format!(
+    "{} cannot be run with superuser (root) with ID 0. Aborted!",
+    APP_NAME
+  ));
+
+  if std::env::var("SMOG_USE_ZENITY")
+    .ok()
+    .is_some_and(|value| value == "1")
+  {
+    verify_dependencies("The following dependencies are missing: ", &["zenity"]);
+  }
+
+  let cli = Cli::parse();
+
+  if cli.credits {
+    println_safe!("{}", &credits_string());
+    return;
+  }
+
+  println_safe!("{SPACE}{} — {}", APP_NAME, "Secure File Deletion");
+  if cli.trash {
+    clean_trash(&cli.iterations, cli.kill, cli.confirm);
+  } else if let Some(p) = cli.target {
+    clean_path(&p, &cli.iterations, cli.kill, cli.confirm);
+  } else {
+    eprintln_safe!("Error: Either provide a file/folder path or use --trash");
+    std::process::exit(1);
+  }
+}

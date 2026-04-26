@@ -1,0 +1,77 @@
+# Ashen Trademark and Visual Identity Policy
+
+Copyright (c) 2026 EvolvBits.
+
+All rights reserved.
+
+---
+
+## 1. Ownership
+
+The name `smog`, the "`smog`" logo, and all related brand assets are the exclusive intellectual property of EvolvBits.
+
+This policy governs the use of the `smog` name and visual identity.
+
+---
+
+## 2. Open Source Projects
+
+`smog` projects may be open source and licensed under their respective software licenses.
+
+These licenses apply only to the source code.
+
+They do NOT grant permission to use the `smog` name, logo, or visual identity for promotional or commercial purposes.
+
+---
+
+## 3. Permitted Use
+
+You may:
+
+- Reference `smog` factually (e.g., "Created using `smog`"). - Include links to the official EvolvBits repositories.
+
+- Mention `smog` in documentation or educational material.
+
+- Use the logo when creating direct links to an official `smog` project (unaltered).
+
+---
+
+## 4. Prohibited Use
+
+You MAY NOT:
+
+- Use the `smog` name or logo to promote your own product or service.
+
+- Suggest endorsement, sponsorship, or partnership without written authorization.
+
+- Modify, alter the colors, distort, or modify the logo.
+
+- Create derivative logos using the `smog` trademark.
+
+- Register domains, companies, or social media accounts using the `smog` name.
+
+- Sell products using the `smog` name or logo.
+
+---
+
+## 5. Commercial Use
+
+Any commercial use of the `smog` name or logo requires express written authorization.
+
+--- For questions, please contact:
+
+[evolvbits@gmail.com](evolvbits@gmail.com)
+
+---
+
+## 6. Policy Application
+
+Unauthorized use of the `smog` name or logo may result in legal action, where applicable.
+
+---
+
+## 7. Disclaimer
+
+This policy applies only to the `smog` brand identity.
+
+Each software project may have its own open-source license governing the use of the code.
