@@ -109,7 +109,7 @@ bash <(curl -fsSL https://evolvbits.github.io/smog/linux.sh) --uninstall
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
-- [License (MIT)](LICENSE)
+- [License](LICENSE)
 
 ---
 
