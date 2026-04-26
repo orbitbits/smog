@@ -6,9 +6,11 @@ set -euo pipefail
 
 NAME="smog"
 REPO="evolvbits/smog"
-API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+DIST_BRANCH="binaries"
+DIST_BASE_URL="https://raw.githubusercontent.com/${REPO}/${DIST_BRANCH}"
 BINARY_NAME="smog"
 ARCH="x86_64"
+BINARY_SUFFIX="linux-${ARCH}"
 INSTALLATION_DIR="$HOME/.local/bin"
 REQUIRED=("curl" "wget")
 
@@ -96,19 +98,19 @@ fi
 # ----- Download mode -----
 title "$NAME Installation"
 if command -v curl >/dev/null 2>&1; then
-		VERSION_TAG=$(curl -s "$API_URL" | grep '"tag_name":' | sed -E 's/.*"v?([^"]+)".*/\1/')
+		VERSION_TAG=$(curl -fsSL "${DIST_BASE_URL}/latest.txt" | tr -d '[:space:]')
 else
-		VERSION_TAG=$(wget -qO- "$API_URL" | grep '"tag_name":' | sed -E 's/.*"v?([^"]+)".*/\1/')
+		VERSION_TAG=$(wget -qO- "${DIST_BASE_URL}/latest.txt" | tr -d '[:space:]')
 fi
 
 if [ -z "$VERSION_TAG" ]; then
-		error "Error: Could not retrieve the latest release version from GitHub."
+		error "Error: Could not retrieve the latest release version from binary channel."
 		exit 1
 fi
 info "Latest version: " "${VERSION_TAG}\n"
-info "Target file: " "${BINARY_NAME}-${VERSION_TAG}-${ARCH}\n"
+info "Target file: " "${BINARY_NAME}-${VERSION_TAG}-${BINARY_SUFFIX}\n"
 
-DOWNLOAD_URL="https://github.com/${REPO}/releases/download/v${VERSION_TAG}/${BINARY_NAME}-${VERSION_TAG}-${ARCH}"
+DOWNLOAD_URL="${DIST_BASE_URL}/v${VERSION_TAG}/${BINARY_NAME}-${VERSION_TAG}-${BINARY_SUFFIX}"
 
 rm -f $BINARY_NAME
 info "Download link: " "$DOWNLOAD_URL\n"

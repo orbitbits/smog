@@ -10,6 +10,8 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Download dist artifacts
@@ -18,17 +20,41 @@ jobs:
           name: dist
           path: dist/
 
-      - name: Create Release on public repo
-        uses: softprops/action-gh-release@v2
-        with:
-          repository: evolvbits/smog
-          tag_name: v${{ inputs.version }}
-          name: Release ${{ inputs.version }}
-          body: |
-            ## Smog v${{ inputs.version }}
-
-            Download the binary for Linux x86_64 below.
-          files: dist/*
-          token: ${{ secrets.PUBLIC_REPO_TOKEN }}
+      - name: Publish binaries to public repo branch
         env:
-          GITHUB_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          PUBLIC_REPO_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          PUBLIC_REPO: evolvbits/smog
+          PUBLIC_BRANCH: binaries
+        run: |
+          set -euo pipefail
+
+          git clone \
+            "https://x-access-token:${PUBLIC_REPO_TOKEN}@github.com/${PUBLIC_REPO}.git" \
+            public-repo
+
+          cd public-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin "${PUBLIC_BRANCH}" >/dev/null 2>&1; then
+            git fetch origin "${PUBLIC_BRANCH}"
+            git checkout -B "${PUBLIC_BRANCH}" "origin/${PUBLIC_BRANCH}"
+          else
+            git checkout --orphan "${PUBLIC_BRANCH}"
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+
+          mkdir -p "v${VERSION}"
+          cp -f ../dist/* "v${VERSION}/"
+          printf "%s\n" "${VERSION}" > latest.txt
+
+          git add "v${VERSION}" latest.txt
+
+          if git diff --cached --quiet; then
+            echo "No distribution changes to publish."
+            exit 0
+          fi
+
+          git commit -m "chore: publish binaries for v${VERSION}"
+          git push origin "${PUBLIC_BRANCH}"
