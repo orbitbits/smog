@@ -30,7 +30,7 @@ jobs:
         working-directory: ./smog
         run: cargo test
 
-  release:
+  release_job:
     needs: test
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/release.yml
