@@ -8,9 +8,13 @@ pub fn verify_os(message: &str) {
   }
 }
 
-pub fn ignore_superuser(message: &str) {
+pub fn is_superuser() -> bool {
   let euid = unsafe { libc::geteuid() };
-  if euid == 0 {
+  euid == 0
+}
+
+pub fn ignore_superuser(message: &str) {
+  if is_superuser() {
     eprintln!("{message}");
     std::process::exit(1);
   }
