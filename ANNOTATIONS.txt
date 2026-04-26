@@ -8,24 +8,27 @@ Implemente essa feature pra mim.
 
 [] adicionar opção -f, --force, altera as permissões para poder escrever se necessário
 
-[] O smog no momento é apenas um `file shredder`, mas agora quero evoluir ele para ser tambem um `disk wiper`, fazendo algo como o `dd` faz, `dd if=/dev/urandom of=/dev/sdX bs=1M` (mas usar RNG com Rust). Ele iria reconhece se é um dispositivo se conter no inicio o `/dev/` no parâmetro de path.
+[] O `smog` no momento é apenas um `file shredder`, mas agora quero evoluir ele para ser tambem um `disk wiper`, fazendo algo como o `dd` faz, `dd if=/dev/urandom of=/dev/sdX bs=1M` (mas usar RNG com Rust).
 
 Quero que tenha:
 
-- Que também tenha a opção `--interations`, porem com `1 --interations` por padrão PARA DISPOSITIVOS.
-- Focado em segurança teórica (HDDs/SSDs)
+- Que também tenha a opção `--interations` no `disk wiper`, porem com `1 (uma) --interations` por padrão PARA DISPOSITIVOS.
+
+- Que seja focado em segurança teórica (HDDs/SSDs)
 
 Modos que tem que implementar:
 
 1. Detecta tipo de dispositivo:
+
   - HDD → overwrite
 	- SSD → discard
 
 	Oferecem modos:
+	--mode auto (esse não vai estar disponivel para usuário mas vai ter internamente no programa apenas. Default invisível)
 	--mode overwrite
-	--mode random
 	--mode discard
-	--mode secure
+
+	NOTA: Caso não seja passado nem `--mode overwrite` e nem `--mode discard`, irá para modo auto.
 
 IMPORTANTE! [ PROTEÇÕES ]
  - Para `disk wiper` tem que ser executado com root apenas.
@@ -35,17 +38,47 @@ IMPORTANTE! [ PROTEÇÕES ]
 Exemplo de comando:
 
 ```sh
-smog /dev/sdX
+Detected block device: /dev/sdX (SSD)
+Selected mode: discard
 
-Detected block device: /dev/sdX
-This will ERASE the entire disk.
+This will PERMANENTLY ERASE all data on this device.
 
 Type "WIPE /dev/sdX" to continue:
 ```
 
+Pequeno alerta técnico:
+
+Mesmo com discard:
+- nem todos SSDs respeitam corretamente
+- pode depender de firmware
+- alguns dispositivos USB ignoram
+
+Então ideal: `Warning: discard support may vary depending on device.`
+
 Pseudos de exemplo:
 
-Pseudo 1 - Detectando se é é arquivo ou dispositivo:
+
+Pseudo 1 - Lógica para auto, overwrite e discard:
+
+```
+if is_block_device(path) {
+    let device_type = detect_device_type(path);
+
+    let mode = match user_mode {
+        Some(m) => m,
+        None => auto_select(device_type),
+    };
+
+    confirm_wipe(path, mode);
+
+    match mode {
+        Overwrite => wipe_overwrite(path),
+        Discard => wipe_discard(path),
+    }
+}
+```
+
+Pseudo 2 - Detectando se é é arquivo ou dispositivo:
 
 ```
 use std::fs;
@@ -59,7 +92,7 @@ if metadata.is_file() {
 }
 ```
 
-Pseudo 2:
+Pseudo 3:
 ```
 use std::fs::OpenOptions;
 use std::io::{Write, Seek, SeekFrom};
@@ -75,7 +108,7 @@ loop {
 }
 ```
 
-Pseudo 3:
+Pseudo 4:
 
 ```
 use std::fs::OpenOptions;
