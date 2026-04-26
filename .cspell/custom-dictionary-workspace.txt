@@ -9,7 +9,11 @@ brightgreen
 libc
 pipefail
 softprops
+dedupe
+mountinfo
 pinentry
+BLKGETSIZE
+BLKDISCARD
 cpus
 UNALLOWED
 endfor
