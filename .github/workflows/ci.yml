@@ -30,6 +30,23 @@ jobs:
         working-directory: ./smog
         run: cargo test
 
+  # ----- Update badges in public repo -----
+  update_badge:
+    needs: test
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Update badge status
+        run: |
+          STATUS=${{ needs.test.result == 'success' && 'passing' || 'failing' }}
+          COLOR=${{ needs.test.result == 'success' && 'brightgreen' || 'red' }}
+
+          curl -s -X PATCH \
+            -H "Authorization: token ${{ secrets.GIST_TOKEN }}" \
+            -H "Content-Type: application/json" \
+            -d "{\"files\":{\"smog-ci.json\":{\"content\":\"{\\\"schemaVersion\\\":1,\\\"label\\\":\\\"ci\\\",\\\"message\\\":\\\"$STATUS\\\",\\\"color\\\":\\\"$COLOR\\\"}\"}}}" \
+            https://api.github.com/gists/SEU_GIST_ID
+
   release_job:
     needs: test
     if: github.ref == 'refs/heads/main'

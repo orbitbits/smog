@@ -1,0 +1,33 @@
+name: Publish Binary to Public Repo
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download dist artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Create Release on public repo
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: evolvbits/smog
+          tag_name: v${{ inputs.version }}
+          name: Release ${{ inputs.version }}
+          body: |
+            ## Smog v${{ inputs.version }}
+
+            Download the binary for Linux x86_64 below.
+          files: dist/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}

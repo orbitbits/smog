@@ -9,6 +9,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       # ----- CHECKOUT -----
@@ -72,6 +74,13 @@ jobs:
           cd dist
           sha256sum smog* > SHA256SUMS
 
+      # ----- Save the dist file for the publish job -----
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
       # ----- RELEASE -----
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -85,3 +94,11 @@ jobs:
           files: dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ----- Call the publish command after the release -----
+  publish:
+    needs: release
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+    secrets: inherit
