@@ -18,4 +18,4 @@
 # -------------------------------------------------------------
 tmp/
 git-cliff-*/
-ANNOTATIONS.txt
+# ANNOTATIONS.txt

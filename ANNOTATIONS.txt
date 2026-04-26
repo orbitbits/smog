@@ -1,0 +1,137 @@
+-----------------------------------------------------------------------
+
+--- META ---
+
+
+[*] Analise meu código Rust na pasta smog/src desse projeto. No momento meu CLI smog apenas faz isso `smog file.txt`, ou isso `smog my/folder/file.txt`, corretamente, porem agora eu quero adicionar uma feature nele para processar arquivos em massa passando regex, por exemplo, `smog *.txt` ou `smog my/folder/*.txt`. Com isso o `smog` ira realizar as ações em todos arquivos com extensão .txt daquele diretorio, ou passando o diretorio diretamente assim `smog my/folder/*.txt`.
+Implemente essa feature pra mim.
+
+[] adicionar opção -f, --force, altera as permissões para poder escrever se necessário
+
+[] O smog no momento é apenas um `file shredder`, mas agora quero evoluir ele para ser tambem um `disk wiper`, fazendo algo como o `dd` faz, `dd if=/dev/urandom of=/dev/sdX bs=1M` (mas usar RNG com Rust). Ele iria reconhece se é um dispositivo se conter no inicio o `/dev/` no parâmetro de path.
+
+Quero que tenha:
+
+- Que também tenha a opção `--interations`, porem com `1 --interations` por padrão PARA DISPOSITIVOS.
+- Focado em segurança teórica (HDDs/SSDs)
+
+Modos que tem que implementar:
+
+1. Detecta tipo de dispositivo:
+  - HDD → overwrite
+	- SSD → discard
+
+	Oferecem modos:
+	--mode overwrite
+	--mode random
+	--mode discard
+	--mode secure
+
+IMPORTANTE! [ PROTEÇÕES ]
+ - Para `disk wiper` tem que ser executado com root apenas.
+ - Proteção contra erro humano. Confirmação tipo: Type "ERASE /dev/sdX" to continue
+ - Não deixar apagar / por acidente
+
+Exemplo de comando:
+
+```sh
+smog /dev/sdX
+
+Detected block device: /dev/sdX
+This will ERASE the entire disk.
+
+Type "WIPE /dev/sdX" to continue:
+```
+
+Pseudos de exemplo:
+
+Pseudo 1 - Detectando se é é arquivo ou dispositivo:
+
+```
+use std::fs;
+
+let metadata = fs::metadata(path)?;
+
+if metadata.is_file() {
+    // arquivo
+} else if metadata.file_type().is_block_device() {
+    // disco
+}
+```
+
+Pseudo 2:
+```
+use std::fs::OpenOptions;
+use std::io::{Write, Seek, SeekFrom};
+
+let mut disk = OpenOptions::new()
+    .write(true)
+    .open("/dev/sdX")?;
+
+let buffer = vec![0u8; 1024 * 1024]; // 1MB
+
+loop {
+    disk.write_all(&buffer)?;
+}
+```
+
+Pseudo 3:
+
+```
+use std::fs::OpenOptions;
+use std::io::{Write, Seek, SeekFrom};
+use std::os::unix::fs::FileTypeExt;
+
+pub fn shred_path(path: &Path) -> io::Result<()> {
+    let meta = std::fs::metadata(path)?;
+
+    if meta.file_type().is_block_device() {
+        shred_block_device(path)
+    } else {
+        shred_regular_file(path)
+    }
+}
+
+fn shred_block_device(path: &Path) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).open(path)?;
+
+    let size = file.seek(SeekFrom::End(0))?;
+    file.seek(SeekFrom::Start(0))?;
+
+    let buffer = vec![0xAA; 1024 * 1024]; // 1MB buffer
+
+    let mut written = 0;
+    while written < size {
+        file.write_all(&buffer)?;
+        written += buffer.len() as u64;
+    }
+
+    file.sync_all()?;
+    Ok(())
+}
+```
+
+--- PROMPT (temporary) ---
+
+- Você é experiênte em Rust.
+
+Meu  programa não tem mais dependências do shred do LInux e nem do gio, agora preciso atualizar os textos do meu [index.html.template](.github/pages/index.html.template) que menciona ambos. Você analisar o [index.html.template](.github/pages/index.html.template) e atualizar para mim conforme meu projeto Rust (smog)?
+
+--- CORRECTING commits ---
+
+git filter-repo --force --commit-callback '
+msg = commit.message.decode("utf-8")
+
+if "feat: add width in window --question" in msg:
+    commit.message = b"feat: adding width in window --question"
+'
+
+git merge <branch>
+git fetch origin
+git push --force-with-lease origin
+
+
+
+--- TEMP TEXTS ---
+
+“disk wiping perfeito” hoje depende muito do hardware, não só do software.
