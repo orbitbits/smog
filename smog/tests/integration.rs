@@ -4,6 +4,7 @@ use std::process::Command;
 use tempfile::tempdir;
 
 #[test]
+#[ignore = "requires GUI (zenity)"]
 fn test_smog_with_zenity_env() {
   if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
     return;
