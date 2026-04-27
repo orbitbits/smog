@@ -4,11 +4,8 @@ on:
   workflow_call:
     secrets:
       GPG_PRIVATE_KEY:
-        required: true
       GPG_PASSPHRASE:
-        required: true
       GPG_KEY_ID:
-        required: true
 
 permissions:
   contents: write
@@ -24,16 +21,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      # ----- Debug keys -----
-      - name: Debug key (safe)
-        run: |
-          LEN=$(printf "%s" "${{ secrets.GPG_PRIVATE_KEY }}" | wc -c)
-          echo "Key size: $LEN"
-          if [ "$LEN" -lt 100 ]; then
-            echo "Key is probably broken or empty"
-            exit 1
-          fi        
 
       # ----- INSTALL RUST -----
       - name: Set up Rust
@@ -85,31 +72,16 @@ jobs:
           cargo build --release
           cp target/release/smog dist/smog-${{ steps.version.outputs.version }}-linux-x86_64
 
-      # ----- Permissions GNUPG -----
-      - name: Setup GNUPG
+      # ----- OPTIONAL GPG -----
+      - name: Sign (optional)
+        if: ${{ secrets.GPG_PRIVATE_KEY != '' }}
         run: |
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
           mkdir -p "$GNUPGHOME"
           chmod 700 "$GNUPGHOME"
 
-      # ----- IMPORT GPG KEY -----
-      # KEY_ID is key public.asc EvolvBits
-      - name: Import GPG key
-        run: |
-          export GNUPGHOME="$RUNNER_TEMP/gnupg"
           printf "%s\n" "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
 
-      # ----- Apply trust in Key -----
-      - name: Trust GPG key
-        run: |
-          export GNUPGHOME="$RUNNER_TEMP/gnupg"
-          KEY_ID="${{ secrets.GPG_KEY_ID }}"
-          echo -e "5\ny\n" | gpg --command-fd 0 --batch --yes --edit-key "$KEY_ID" trust        
-
-      # ----- SHA256 + SIGN -----
-      - name: SHA256 + Sign
-        run: |
-          export GNUPGHOME="$RUNNER_TEMP/gnupg"
           cd dist
           sha256sum smog* > SHA256SUMS
 
@@ -118,7 +90,14 @@ jobs:
             --passphrase "${{ secrets.GPG_PASSPHRASE }}" \
             --detach-sign SHA256SUMS
 
-      # ----- Save the dist file for the publish job -----
+      # ----- FALLBACK (SEM GPG) -----
+      - name: SHA256 only
+        if: ${{ secrets.GPG_PRIVATE_KEY == '' }}
+        run: |
+          cd dist
+          sha256sum smog* > SHA256SUMS
+
+      # ----- Upload artifact -----
       - name: Upload dist artifact
         uses: actions/upload-artifact@v4
         with:
@@ -139,7 +118,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # ----- Call the publish command after the release -----
   publish:
     needs: release
     uses: ./.github/workflows/publish.yml
