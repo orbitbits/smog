@@ -81,6 +81,8 @@ jobs:
   release_job:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write # ESSENCIAL
     uses: ./.github/workflows/release.yml
     secrets:
       GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
