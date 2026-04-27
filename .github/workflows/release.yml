@@ -96,17 +96,20 @@ jobs:
       # KEY_ID is key public.asc EvolvBits
       - name: Import GPG key
         run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
           printf "%s\n" "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
 
       # ----- Apply trust in Key -----
       - name: Trust GPG key
         run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
           KEY_ID="${{ secrets.GPG_KEY_ID }}"
           echo -e "5\ny\n" | gpg --command-fd 0 --batch --yes --edit-key "$KEY_ID" trust        
 
       # ----- SHA256 + SIGN -----
       - name: SHA256 + Sign
         run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
           cd dist
           sha256sum smog* > SHA256SUMS
 
