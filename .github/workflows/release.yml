@@ -2,6 +2,13 @@ name: Smog Release
 
 on:
   workflow_call:
+    secrets:
+      GPG_KEY_ID:
+        required: true
+      GPG_PASSPHRASE:
+        required: true
+      GPG_PRIVATE_KEY:
+        required: true
 
 permissions:
   contents: write
