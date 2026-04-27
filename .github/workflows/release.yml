@@ -74,6 +74,18 @@ jobs:
           cd dist
           sha256sum smog* > SHA256SUMS
 
+      # ----- Sign SHA256SUMS with GPG -----
+      - name: Sign with GPG
+        run: |
+          cd dist
+
+          echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --yes --allow-secret-key-import --import
+
+          echo "${{ secrets.GPG_PASSPHRASE }}" | gpg --batch --yes --passphrase-fd 0 \
+            --armor --detach-sign \
+            --local-user "${{ secrets.GPG_KEY_ID }}" \
+            SHA256SUMS
+
       # ----- Save the dist file for the publish job -----
       - name: Upload dist artifact
         uses: actions/upload-artifact@v4
