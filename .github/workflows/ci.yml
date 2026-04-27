@@ -77,7 +77,7 @@ jobs:
           }" \
           https://api.github.com/gists/9cd2e99c8f6108b24fb04994bfe37644
 
-  # ----- Release pipeline -----
+  # ---- Release pipeline ----
   release_job:
     needs: test
     if: github.ref == 'refs/heads/main'
