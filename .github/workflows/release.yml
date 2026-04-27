@@ -88,7 +88,7 @@ jobs:
 
           echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --yes --allow-secret-key-import --import
 
-          echo "${{ secrets.GPG_PASSPHRASE }}" | gpg --batch --yes --passphrase-fd 0 \
+          echo "${{ secrets.GPG_PASSPHRASE }}" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
             --armor --detach-sign \
             --local-user "${{ secrets.GPG_KEY_ID }}" \
             SHA256SUMS
