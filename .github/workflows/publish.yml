@@ -52,7 +52,9 @@ jobs:
           fi
 
           echo "=== Files in $SRC_DIST ==="
-          ls -la "$SRC_DIST/"
+          ls -la "$SRC_DIST"/
+
+          echo "SOURCE DIST: $SRC_DIST"
 
           git clone \
             "https://x-access-token:${PUBLIC_REPO_TOKEN}@github.com/${PUBLIC_REPO}.git" \
@@ -71,7 +73,8 @@ jobs:
           fi
 
           mkdir -p "v${VERSION}"
-          cp -f "${SRC_DIST}"/* "v${VERSION}/"
+          cp -f "${SRC_DIST}"/smog-* "v${VERSION}/"
+          cp -f "${SRC_DIST}"/SHA256* "v${VERSION}/"
           printf "%s\n" "${VERSION}" > latest.txt
 
           echo "=== Files to be committed ==="
