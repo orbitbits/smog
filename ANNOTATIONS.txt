@@ -166,16 +166,15 @@ fn shred_block_device(path: &Path) -> io::Result<()> {
 
 Meu  programa não tem mais dependências do shred do LInux e nem do gio, agora preciso atualizar os textos do meu [index.html.template](.github/pages/index.html.template) que menciona ambos. Você analisar o [index.html.template](.github/pages/index.html.template) e atualizar para mim conforme meu projeto Rust (smog)?
 
-- Você é experiênte em Rust e GitHub Actions.
+Você é experiênte em Rust e GitHub Actions.
 
-Contexto:
- Tenho uma org no GitHub, e tem dois repo, o `smog-src` e `smog`. O `smog-src` é PRIVADO para proteger meu código, e o `smog` é PUBLICO. Analisando meu @publish.yml , @release.yml e @ci.yml , está funcionando normalmente, eles fazem os testes, cria o `smog-<VERSION>-linux-x86_64`, gera o `SHA256SUMS`, tudo isso no repo `smog-src` (PRIVADO) e depois envia para o repo `smog` (PUBLICO) o binário `smog-<VERSION>-linux-x86_64` e o `SHA256SUMS`.
+Tenho uma org no GitHub, e tem dois repo, o `smog-src` e `smog`. O `smog-src` é PRIVADO para proteger meu código, e o `smog` é PUBLICO. Analisando meu @publish.yml , @release.yml e @ci.yml , está funcionando normalmente, eles fazem os testes, cria o `smog-<VERSION>-linux-x86_64`, gera o `SHA256SUMS`, tudo isso no repo `smog-src` (PRIVADO) e depois envia para o repo `smog` (PUBLICO) o binário `smog-<VERSION>-linux-x86_64` e o `SHA256SUMS`.
 
- No repo `smog-src` (https://github.com/evolvbits/smog-src/settings/secrets/actions) eu tenho no "Repository secrets" o "PUBLIC_REPO_TOKEN", com o conteudo do token classic que gerei no meu perful pessoal do GitHub.
+No repo `smog-src` (https://github.com/evolvbits/smog-src/settings/secrets/actions) eu tenho no "Repository secrets" o "PUBLIC_REPO_TOKEN", com o conteudo do token classic que gerei no meu perful pessoal do GitHub.
 
- Na org `https://github.com/organizations/evolvbits/settings/secrets/actions`, eu tenho em "Organization secrets" o "GPG_KEY_ID", "GPG_PASSPHRASE" e o "GPG_PRIVATE_KEY".
+Na org `https://github.com/organizations/evolvbits/settings/secrets/actions`, eu tenho em "Organization secrets" o "GPG_KEY_ID", "GPG_PASSPHRASE" e o "GPG_PRIVATE_KEY".
 
-  Agora, eu preciso adicionar a opção de assinar com GPG o `SHA256SUMS`, gerando o `SHA256SUMS.asc` para poder assinar meu pacote no AUR do Arch Linux. Você pode implementar pra mim?
+Agora, eu preciso adicionar a opção de assinar com GPG o `SHA256SUMS`, gerando o `SHA256SUMS.asc` para poder assinar meu pacote no AUR do Arch Linux. Você pode implementar pra mim?
 
 
 --- CORRECTING commits ---
