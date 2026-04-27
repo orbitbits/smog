@@ -18,6 +18,7 @@ jobs:
 
       - name: Get version
         id: version
+        working-directory: ./smog
         run: |
           VERSION=$(grep '^version' Cargo.toml | head -1 | cut -d '"' -f2)
           echo "version=$VERSION" >> $GITHUB_OUTPUT

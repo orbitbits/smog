@@ -72,32 +72,49 @@ jobs:
           cargo build --release
           cp target/release/smog dist/smog-${{ steps.version.outputs.version }}-linux-x86_64
 
-      # ----- OPTIONAL GPG -----
-      - name: Sign (optional)
-        if: ${{ secrets.GPG_PRIVATE_KEY != '' }}
+      # ----- CHECK GPG (confiável via env var) -----
+      - name: Check GPG availability
+        id: gpg
+        env:
+          GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          if [ -n "$GPG_KEY" ]; then
+            echo "available=true" >> $GITHUB_OUTPUT
+          else
+            echo "available=false" >> $GITHUB_OUTPUT
+          fi
+
+      # ----- SIGN COM GPG -----
+      - name: Sign with GPG
+        if: steps.gpg.outputs.available == 'true'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
         run: |
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
           mkdir -p "$GNUPGHOME"
           chmod 700 "$GNUPGHOME"
 
-          printf "%s\n" "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
+          printf "%s\n" "$GPG_PRIVATE_KEY" | gpg --batch --import
 
           cd dist
           sha256sum smog* > SHA256SUMS
 
           gpg --batch --yes --armor \
             --pinentry-mode loopback \
-            --passphrase "${{ secrets.GPG_PASSPHRASE }}" \
+            --passphrase "$GPG_PASSPHRASE" \
+            --local-user "$GPG_KEY_ID" \
             --detach-sign SHA256SUMS
 
-      # ----- FALLBACK (SEM GPG) -----
-      - name: SHA256 only
-        if: ${{ secrets.GPG_PRIVATE_KEY == '' }}
+      # ----- FALLBACK SEM GPG -----
+      - name: SHA256 only (no GPG)
+        if: steps.gpg.outputs.available != 'true'
         run: |
           cd dist
           sha256sum smog* > SHA256SUMS
 
-      # ----- Upload artifact -----
+      # ----- UPLOAD ARTIFACT -----
       - name: Upload dist artifact
         uses: actions/upload-artifact@v4
         with:
