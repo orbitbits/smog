@@ -38,24 +38,23 @@ jobs:
           VERSION: ${{ inputs.version }}
           PUBLIC_REPO: evolvbits/smog
           PUBLIC_BRANCH: binaries
-        run: |
+run: |
           set -euo pipefail
 
           echo "=== Checking dist paths ==="
           if [ -d "dist/dist" ]; then
-            SRC_DIST="dist/dist"
+            SRC_DIST="$PWD/dist/dist"
           elif [ -d "dist" ] && [ -n "$(ls -A dist/ 2>/dev/null)" ]; then
-            SRC_DIST="dist"
+            SRC_DIST="$PWD/dist"
           else
             echo "ERROR: dist directory not found"
             exit 1
           fi
 
           echo "=== Files in $SRC_DIST ==="
-          ls -la "$SRC_DIST"/
+          ls -la "$SRC_DIST/"
 
-          echo "SOURCE DIST: $SRC_DIST"
-
+          echo "=== Cloning public repo ==="
           git clone \
             "https://x-access-token:${PUBLIC_REPO_TOKEN}@github.com/${PUBLIC_REPO}.git" \
             public-repo
