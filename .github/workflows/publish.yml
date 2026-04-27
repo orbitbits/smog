@@ -25,11 +25,12 @@ jobs:
       - name: Debug paths
         run: |
           echo "Current dir: $(pwd)"
-          echo "Dist exists: $(test -d dist && echo yes || echo no)"
           echo "=== Root ls ==="
           ls -la
           echo "=== ./dist ls ==="
           ls -la dist/ 2>/dev/null || echo "dist dir not found"
+          echo "=== ./dist/dist ls ==="
+          ls -la dist/dist/ 2>/dev/null || echo "dist/dist not found"
 
       - name: Publish binaries to public repo branch
         env:
@@ -40,10 +41,18 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "=== Files in dist/ ==="
-          ls -la dist/
+          echo "=== Checking dist paths ==="
+          if [ -d "dist/dist" ]; then
+            SRC_DIST="dist/dist"
+          elif [ -d "dist" ] && [ -n "$(ls -A dist/ 2>/dev/null)" ]; then
+            SRC_DIST="dist"
+          else
+            echo "ERROR: dist directory not found"
+            exit 1
+          fi
 
-          echo "=== PUBLIC_REPO_TOKEN set: ${PUBLIC_REPO_TOKEN:+yes} ==="
+          echo "=== Files in $SRC_DIST ==="
+          ls -la "$SRC_DIST/"
 
           git clone \
             "https://x-access-token:${PUBLIC_REPO_TOKEN}@github.com/${PUBLIC_REPO}.git" \
@@ -62,7 +71,7 @@ jobs:
           fi
 
           mkdir -p "v${VERSION}"
-          cp -f ./dist/* "v${VERSION}/"
+          cp -f "${SRC_DIST}"/* "v${VERSION}/"
           printf "%s\n" "${VERSION}" > latest.txt
 
           echo "=== Files to be committed ==="
