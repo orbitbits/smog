@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
 
     steps:
       - name: Download dist artifacts
@@ -22,6 +23,16 @@ jobs:
         with:
           name: dist
           path: dist/
+          merge-multiple: true
+
+      - name: Debug paths
+        run: |
+          echo "Current dir: $(pwd)"
+          echo "Dist exists: $(test -d dist && echo yes || echo no)"
+          echo "=== Root ls ==="
+          ls -la
+          echo "=== ./dist ls ==="
+          ls -la dist/ 2>/dev/null || echo "dist dir not found"
 
       - name: Publish binaries to public repo branch
         env:
@@ -33,7 +44,7 @@ jobs:
           set -euo pipefail
 
           echo "=== Files in dist/ ==="
-          ls -la ../dist/
+          ls -la dist/
 
           echo "=== PUBLIC_REPO_TOKEN set: ${PUBLIC_REPO_TOKEN:+yes} ==="
 
@@ -54,7 +65,7 @@ jobs:
           fi
 
           mkdir -p "v${VERSION}"
-          cp -f ../dist/* "v${VERSION}/"
+          cp -f ./dist/* "v${VERSION}/"
           printf "%s\n" "${VERSION}" > latest.txt
 
           echo "=== Files to be committed ==="
