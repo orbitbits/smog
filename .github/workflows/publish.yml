@@ -32,6 +32,11 @@ jobs:
         run: |
           set -euo pipefail
 
+          echo "=== Files in dist/ ==="
+          ls -la ../dist/
+
+          echo "=== PUBLIC_REPO_TOKEN set: ${PUBLIC_REPO_TOKEN:+yes} ==="
+
           git clone \
             "https://x-access-token:${PUBLIC_REPO_TOKEN}@github.com/${PUBLIC_REPO}.git" \
             public-repo
@@ -51,6 +56,9 @@ jobs:
           mkdir -p "v${VERSION}"
           cp -f ../dist/* "v${VERSION}/"
           printf "%s\n" "${VERSION}" > latest.txt
+
+          echo "=== Files to be committed ==="
+          ls -la "v${VERSION}/"
 
           git add "v${VERSION}" latest.txt
 
