@@ -38,7 +38,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           PUBLIC_REPO: evolvbits/smog
           PUBLIC_BRANCH: binaries
-run: |
+        run: |
           set -euo pipefail
 
           echo "=== Checking dist paths ==="
