@@ -20,6 +20,7 @@ jobs:
       - name: Download dist artifacts
         uses: actions/download-artifact@v4
         with:
+          name: dist
           path: dist/
 
       - name: Publish binaries to public repo branch
@@ -31,18 +32,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "=== Checking dist paths ==="
-          if [ -d "dist/dist" ]; then
-            SRC_DIST="$PWD/dist/dist"
-          elif [ -d "dist" ] && [ -n "$(ls -A dist/ 2>/dev/null)" ]; then
-            SRC_DIST="$PWD/dist"
-          else
-            echo "ERROR: dist directory not found"
-            exit 1
-          fi
-
-          echo "=== Files in $SRC_DIST ==="
-          ls -la "$SRC_DIST/"
+          echo "=== Files in dist/ ==="
+          ls -la dist/
 
           echo "=== Cloning public repo ==="
           git clone \
@@ -62,8 +53,8 @@ jobs:
           fi
 
           mkdir -p "v${VERSION}"
-          cp -f "${SRC_DIST}"/smog-* "v${VERSION}/"
-          cp -f "${SRC_DIST}"/SHA256* "v${VERSION}/"
+          cp -f ../dist/smog-* "v${VERSION}/"
+          cp -f ../dist/SHA256* "v${VERSION}/"
           printf "%s\n" "${VERSION}" > latest.txt
 
           echo "=== Files to be committed ==="
@@ -71,5 +62,10 @@ jobs:
 
           git add "v${VERSION}" latest.txt
 
-          # Always force push to ensure files are published
-          git push -f origin "${PUBLIC_BRANCH}"
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+            exit 0
+          fi
+
+          git commit -m "chore: publish binaries for v${VERSION}"
+          git push origin "${PUBLIC_BRANCH}"
