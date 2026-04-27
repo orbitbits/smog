@@ -22,16 +22,6 @@ jobs:
         with:
           path: dist/
 
-      - name: Debug paths
-        run: |
-          echo "Current dir: $(pwd)"
-          echo "=== Root ls ==="
-          ls -la
-          echo "=== ./dist ls ==="
-          ls -la dist/ 2>/dev/null || echo "dist dir not found"
-          echo "=== ./dist/dist ls ==="
-          ls -la dist/dist/ 2>/dev/null || echo "dist/dist not found"
-
       - name: Publish binaries to public repo branch
         env:
           PUBLIC_REPO_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
@@ -81,10 +71,5 @@ jobs:
 
           git add "v${VERSION}" latest.txt
 
-          if git diff --cached --quiet; then
-            echo "No distribution changes to publish."
-            exit 0
-          fi
-
-
-          git push origin "${PUBLIC_BRANCH}"
+          # Always force push to ensure files are published
+          git push -f origin "${PUBLIC_BRANCH}"
