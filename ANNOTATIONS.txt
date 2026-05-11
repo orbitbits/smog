@@ -1,17 +1,22 @@
 -----------------------------------------------------------------------
-CI funcional (binario e SHA256) commit: 89775599f6385d02a6c4be9def1bce82f583f88f
-CI bug (binario, SHA256, SHA256.asc) commit: 54ae8b35dc295f79ef9a101d0ac7f48d6508c23f
+0.3.x → patch (0.3.2)
+  - bugfix
+  - pequenas melhorias
+  - adicionar opções/flags compatíveis
+  
+0.3.x → minor (0.4.0)
+  - mudanças que podem quebrar API/CLI
+  - mudanças de comportamento
+  - remoção ou alteração de flags
 
 
 --- META ---
 
 
-[*] Analise meu código Rust na pasta smog/src desse projeto. No momento meu CLI smog apenas faz isso `smog file.txt`, ou isso `smog my/folder/file.txt`, corretamente, porem agora eu quero adicionar uma feature nele para processar arquivos em massa passando regex, por exemplo, `smog *.txt` ou `smog my/folder/*.txt`. Com isso o `smog` ira realizar as ações em todos arquivos com extensão .txt daquele diretorio, ou passando o diretorio diretamente assim `smog my/folder/*.txt`.
-Implemente essa feature pra mim.
-
 [] adicionar opção -f, --force, altera as permissões para poder escrever se necessário
 [] criar opção no installer/linux.sh de listar versões no repo "binaries" e instalar versão especifica
-
+[] perguntar se os arquivos estão sendo deslocados antes de remover.
+[] adicionar flag --keep|-k para manter os arquivos, apenas sobrescrever os arquivos e não deslocar e nem remover.
 [] atualizar __DOCS__ para nova forma de gists em pastas
 
 [*] O `smog` no momento é apenas um `file shredder`, mas agora quero evoluir ele para ser tambem um `disk wiper`, fazendo algo como o `dd` faz, `dd if=/dev/urandom of=/dev/sdX bs=1M` (mas usar RNG com Rust).
@@ -164,17 +169,6 @@ fn shred_block_device(path: &Path) -> io::Result<()> {
 
 - Você é experiênte em Rust.
 
-Meu  programa não tem mais dependências do shred do LInux e nem do gio, agora preciso atualizar os textos do meu [index.html.template](.github/pages/index.html.template) que menciona ambos. Você analisar o [index.html.template](.github/pages/index.html.template) e atualizar para mim conforme meu projeto Rust (smog)?
-
-Você é experiênte em Rust e GitHub Actions.
-
-Tenho uma org no GitHub, e tem dois repo, o `smog-src` e `smog`. O `smog-src` é PRIVADO para proteger meu código, e o `smog` é PUBLICO. Analisando meu @publish.yml , @release.yml e @ci.yml , está funcionando normalmente, eles fazem os testes, cria o `smog-<VERSION>-linux-x86_64`, gera o `SHA256SUMS`, tudo isso no repo `smog-src` (PRIVADO) e depois envia para o repo `smog` (PUBLICO) o binário `smog-<VERSION>-linux-x86_64` e o `SHA256SUMS`.
-
-No repo `smog-src` (https://github.com/evolvbits/smog-src/settings/secrets/actions) eu tenho no "Repository secrets" o "PUBLIC_REPO_TOKEN", com o conteudo do token classic que gerei no meu perful pessoal do GitHub.
-
-Na org `https://github.com/organizations/evolvbits/settings/secrets/actions`, eu tenho em "Organization secrets" o "GPG_KEY_ID", "GPG_PASSPHRASE" e o "GPG_PRIVATE_KEY".
-
-Agora, eu preciso adicionar a opção de assinar com GPG o `SHA256SUMS`, gerando o `SHA256SUMS.asc` para poder assinar meu pacote no AUR do Arch Linux. Você pode implementar pra mim?
 
 
 --- CORRECTING commits ---
