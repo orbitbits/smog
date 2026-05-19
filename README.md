@@ -2,17 +2,17 @@
 <!-- markdownlint-disable MD041 -->
 
 <p align="center">
-  <img style="border-radius: 5px;" src="https://raw.githubusercontent.com/evolvbits/smog/refs/heads/main/.github/logo/smog-git.svg" alt="smog" width="180"/>
+  <img style="border-radius: 5px;" src="https://raw.githubusercontent.com/orbitbits/smog/refs/heads/main/.github/logo/smog-git.svg" alt="smog" width="180"/>
 </p>
 
 <h1 align="center">Turn data into unreadable noise.</h1>
 
-[![CI](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/williamcanin/9cd2e99c8f6108b24fb04994bfe37644/raw/smog-ci.json)](https://github.com/evolvbits/smog/actions)
-[![Version](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/williamcanin/9cd2e99c8f6108b24fb04994bfe37644/raw/smog-version.json)](https://github.com/evolvbits/smog/tree/binaries)
+[![CI](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/williamcanin/9cd2e99c8f6108b24fb04994bfe37644/raw/smog-ci.json)](https://github.com/orbitbits/smog/actions)
+[![Version](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/williamcanin/9cd2e99c8f6108b24fb04994bfe37644/raw/smog-version.json)](https://github.com/orbitbits/smog/tree/binaries)
 ![Target](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/williamcanin/9cd2e99c8f6108b24fb04994bfe37644/raw/smog-target.json)
 ![Rust](https://img.shields.io/badge/rust-stable-orange)
 ![Lint](https://img.shields.io/badge/lint-clippy-blue)
-[![Installer](https://img.shields.io/badge/installer-script-blue)](https://github.com/evolvbits/smog/tree/main/installer)
+[![Installer](https://img.shields.io/badge/installer-script-blue)](https://github.com/orbitbits/smog/tree/main/installer)
 [![License](https://img.shields.io/badge/license-proprietary-red)](LICENSE)
 <!-- ![AUR version](https://img.shields.io/aur/version/smog-bin) -->
 <!-- ![Size](https://img.shields.io/badge/size-2.1MB-blue) -->
@@ -69,7 +69,7 @@ You can install without downloading anything by running the script directly from
 bash <(curl -fsSL {{ site.url }}/smog/installer/linux.sh)
 ```
 
-The installer downloads binaries from the public distribution branch `binaries` in `evolvbits/smog`.
+The installer downloads binaries from the public distribution branch `binaries` in `orbitbits/smog`.
 
 ## Usage
 
@@ -162,8 +162,8 @@ For each published version, the distribution bundle includes a `SHA256SUMS` file
 
 ```sh
 # Example for version 0.1.0
-curl -fsSLO https://raw.githubusercontent.com/evolvbits/smog/binaries/v0.1.0/smog-0.1.0-linux-x86_64
-curl -fsSLO https://raw.githubusercontent.com/evolvbits/smog/binaries/v0.1.0/SHA256SUMS
+curl -fsSLO https://raw.githubusercontent.com/orbitbits/smog/binaries/v0.1.0/smog-0.1.0-linux-x86_64
+curl -fsSLO https://raw.githubusercontent.com/orbitbits/smog/binaries/v0.1.0/SHA256SUMS
 
 sha256sum -c SHA256SUMS
 ```
@@ -178,10 +178,10 @@ bash <(curl -fsSL {{ site.url }}/smog/installer/linux.sh) --uninstall
 
 ## Community
 
-- [Contributing](https://github.com/evolvbits/smog/blob/main/CONTRIBUTING.md){:target="_blank"}
-- [Trademark Policy](https://github.com/evolvbits/smog/blob/main/TRADEMARK_POLICY.md){:target="_blank"}
-- [License](https://github.com/evolvbits/smog/blob/main/LICENSE){:target="_blank"}
+- [Contributing](https://github.com/orbitbits/smog/blob/main/CONTRIBUTING.md){:target="_blank"}
+- [Trademark Policy](https://github.com/orbitbits/smog/blob/main/TRADEMARK_POLICY.md){:target="_blank"}
+- [License](https://github.com/orbitbits/smog/blob/main/LICENSE){:target="_blank"}
 
 ---
 
-© [Evolvbits]({{ site.url }}) - All rights reserved.
+© [OrbitBits]({{ site.url }}) - All rights reserved.

@@ -4,7 +4,7 @@ williamcanin
 smog
 dialoguer
 zenity
-evolvbits
+orbitbits
 brightgreen
 libc
 pipefail

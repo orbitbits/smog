@@ -27,7 +27,7 @@ jobs:
         env:
           PUBLIC_REPO_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
           VERSION: ${{ inputs.version }}
-          PUBLIC_REPO: evolvbits/smog
+          PUBLIC_REPO: orbitbits/smog
           PUBLIC_BRANCH: binaries
         run: |
           set -euo pipefail

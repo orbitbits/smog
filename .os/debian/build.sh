@@ -7,7 +7,7 @@ set -euo pipefail
 # ----- Config -----
 NAME="smog"
 VERSION="$1"
-REPO="evolvbits/smog"
+REPO="orbitbits/smog"
 ARCH="amd64"
 BASE_URL="https://github.com/${REPO}"
 BIN_NAME="${NAME}-${VERSION}-linux-x86_64"

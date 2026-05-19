@@ -1,6 +1,6 @@
 # Ashen Trademark and Visual Identity Policy
 
-Copyright (c) 2026 EvolvBits.
+Copyright (c) 2026 OrbitBits.
 
 All rights reserved.
 
@@ -8,7 +8,7 @@ All rights reserved.
 
 ## 1. Ownership
 
-The name `smog`, the "`smog`" logo, and all related brand assets are the exclusive intellectual property of EvolvBits.
+The name `smog`, the "`smog`" logo, and all related brand assets are the exclusive intellectual property of OrbitBits.
 
 This policy governs the use of the `smog` name and visual identity.
 
@@ -28,7 +28,7 @@ They do NOT grant permission to use the `smog` name, logo, or visual identity fo
 
 You may:
 
-- Reference `smog` factually (e.g., "Created using `smog`"). - Include links to the official EvolvBits repositories.
+- Reference `smog` factually (e.g., "Created using `smog`"). - Include links to the official OrbitBits repositories.
 
 - Mention `smog` in documentation or educational material.
 
@@ -60,7 +60,7 @@ Any commercial use of the `smog` name or logo requires express written authoriza
 
 --- For questions, please contact:
 
-[evolvbits@gmail.com](evolvbits@gmail.com)
+[contact.orbitbits@gmail.com](contact.orbitbits@gmail.com)
 
 ---
 

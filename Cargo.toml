@@ -4,8 +4,8 @@ members = ["smog"]
 
 [workspace.package]
 description = "Turn data into unreadable noise."
-repository = "https://github.com/evolvbits/smog"
-version = "0.3.1"
+repository = "https://github.com/orbitbits/smog"
+version = "0.3.2"
 authors = ["William C. Canin <https://williamcanin.github.io>"]
 edition = "2024"
 rust-version = "1.94.1"

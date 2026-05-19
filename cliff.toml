@@ -29,7 +29,7 @@ footer = ""
 
 # ----- REMOTE -----
 [remote.github]
-owner = "evolvbits"
+owner = "orbitbits"
 repo = "smog"
 
 # ----- GIT CONFIGURATION -----
