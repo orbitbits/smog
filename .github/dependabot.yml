@@ -9,6 +9,10 @@ updates:
       rust-dependencies:
         patterns:
           - "*"
+    # The others may change the API; they are updated by hand.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     commit-message:
       prefix: "build"
 
