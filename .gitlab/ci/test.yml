@@ -7,8 +7,8 @@ test:
   script:
     - rustup component add clippy rustfmt
     - cargo fmt --all -- --check
-    - cargo clippy -- -D warnings
-    - cargo test
+    - cargo clippy --workspace --all-targets --locked -- -D warnings
+    - cargo test --workspace --locked
   rules:
     - if: $CI_PIPELINE_SOURCE == "push"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"

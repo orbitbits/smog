@@ -52,6 +52,11 @@ jobs:
             git rm -rf . >/dev/null 2>&1 || true
           fi
 
+          if [ -e "v${VERSION}/SHA256SUMS" ]; then
+            echo "v${VERSION} is already published and will not be replaced."
+            exit 0
+          fi
+
           mkdir -p "v${VERSION}"
           cp -f ../dist/smog-* "v${VERSION}/"
           cp -f ../dist/SHA256* "v${VERSION}/"

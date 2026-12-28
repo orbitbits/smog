@@ -33,11 +33,11 @@ jobs:
 
       - name: Run clippy
         working-directory: ./smog
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Run tests
         working-directory: ./smog
-        run: cargo test
+        run: cargo test --workspace --locked
 
   # ----- Update badges (Gist) -----
   update_badges:
