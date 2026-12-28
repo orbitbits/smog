@@ -6,7 +6,7 @@ set -euo pipefail
 
 # ----- Config -----
 NAME="smog"
-VERSION="$1"
+VERSION="${1:-}"
 REPO="orbitbits/smog"
 ARCH="amd64"
 BASE_URL="https://github.com/${REPO}"
@@ -71,19 +71,19 @@ main() {
 
   # ----- Download -----
   title "Downloading binary..."
-  curl -fL "$BIN_URL" -o "tmp/$BIN_NAME"
+  curl -fL "$BIN_URL" -o "$TMP_DIR/$BIN_NAME"
 
   title "Downloading LICENSE..."
-  curl -fL "$LICENSE_URL" -o "tmp/LICENSE"
+  curl -fL "$LICENSE_URL" -o "$TMP_DIR/LICENSE"
 
   [ -s "$TMP_DIR/$BIN_NAME" ] || { error "Binary download failed"; exit 1; }
 
   # ----- Install files -----
   title "Install files..."
-  install -Dm755 "tmp/$BIN_NAME" \
+  install -Dm755 "$TMP_DIR/$BIN_NAME" \
     "$DEB_DIR/usr/bin/$NAME"
 
-  install -Dm644 "tmp/LICENSE" \
+  install -Dm644 "$TMP_DIR/LICENSE" \
     "$DEB_DIR/usr/share/licenses/$NAME/LICENSE"
 
 
@@ -97,7 +97,7 @@ Architecture: $ARCH
 Maintainer: William Canin <seu@email.com>
 Depends: libc6
 Description: Turn data into unreadable noise.
- A CLI tool that transforms input data into unreadable noise.
+ A CLI tool that overwrites and removes files, trash, free space and devices.
 EOF
 
   # ----- Build -----

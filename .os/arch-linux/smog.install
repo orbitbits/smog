@@ -4,8 +4,8 @@ post_install() {
   ------------
   Turn data into unreadable noise.
 
-  pipe anything into chaos:
-    smog < file > noise
+  destroy a file or folder:
+    smog file.txt my_folder
 
 EOF
 
