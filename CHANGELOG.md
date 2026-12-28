@@ -75,13 +75,11 @@ It is generated from the commits by git-cliff (`make changelog`). Do not edit it
   can be repeated. The git-cliff download is checked against its checksum.
 - **installer:** Verify the binary against the published SHA256SUMS ([dc15836](https://github.com/orbitbits/smog/commit/dc15836ff6981ae15531e4439d2ba75f36909a5c))
 
-## [0.3.0] - 2026-04-26
+## [0.3.2] - 2026-05-19
 
 ### Features
 
 - Implement secure block-device wipe engine with auto mode and safeguards ([92f3264](https://github.com/orbitbits/smog/commit/92f3264dbcb0c3d682dea02849118a1daed947ef))
-
-## [0.1.0] - 2026-04-26
 
 ### Bug Fixes
 
