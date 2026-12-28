@@ -1,53 +1,98 @@
 # Changelog
 
-All notable milestones of this project will be documented in this file.
+All notable changes to this project are documented in this file.
+It is generated from the commits by git-cliff (`make changelog`). Do not edit it.
 
-## [0.4.0] - Unreleased
-
-### Breaking changes
-
-- `-n, --iterations` is now the exact number of passes (1 to 100; other values are rejected). Files and folders default to 3 passes, which is now the total: before, the default was 7 (4 fixed passes plus 3 random ones).
-- The pass sequence cycles `0x55`, `0xAA` and random data, and always ends with random data. Block devices and free space default to 1 pass.
-- Exit status: `0` when everything was done, `1` when something failed, was skipped or was canceled, `2` for invalid usage. Before, the exit status was `0` even on failure.
-- Symbolic links are never followed: only the link itself is removed.
-- Mount points inside a folder are skipped and reported.
-- `/`, the home directory and the directories that contain the home directory are refused.
-- `*` no longer matches hidden files.
-- `--trash` cannot be combined with targets.
-- `--mode` only applies to block devices.
-- `--kill` closes the terminal only when everything succeeds.
-- `SMOG_USE_ZENITY=1` is replaced by `SMOG_USE_GUI=1`. Zenity is no longer used or required.
+## [0.4.0] - 2026-12-28
 
 ### Features
 
-- `SMOG_USE_GUI=1` shows a built-in window for confirmation, progress and result. No external program is needed.
-- Block device wipe is no longer experimental. It shows the device type, model, size, partitions and selected mode before asking to type `WIPE /dev/sdX`, refuses read-only and empty devices, and checks samples after a discard.
+- **installer:** Install from the GitHub releases ([7474802](https://github.com/orbitbits/smog/commit/7474802f5533c8f89b79377197588712d314cb21))
 
-- `--dry-run` shows what would be destroyed without changing anything.
-- `--verify` reads the last pass back, after asking the kernel to drop the cached pages of the file, before removing it.
-- `--force` destroys read-only files, adding owner read and write permission first.
-- `--keep` overwrites the content and keeps the files, with the same size (long form only).
-- `--free-space <DIR>` overwrites the free space of the filesystem that contains `DIR`.
-- `--json` writes a JSON report to stdout and sends messages to stderr.
-- `--completions <SHELL>` prints a shell completion script.
-- `SMOG_THREADS` sets the number of files processed at the same time.
-- `NO_COLOR` disables colors.
-- The installer checks the SHA256 of the downloaded binary against the published `SHA256SUMS`.
+  The installer refuses a binary that does not match SHA256SUMS and also installs the man page.
+- **packaging:** Add Debian and RPM packages ([05f2aa2](https://github.com/orbitbits/smog/commit/05f2aa205fc64f4a7b9c0c2bf4abc7b5fd1d1651))
+
+  The packages carry the binary of the release, the man page and the shell completions. They are
+  published in packages.orbitbits.com.
+
+  The Makefile builds and checks everything: make help lists the commands.
+- Smog is now free software under the GPL-3.0 ([dd3095a](https://github.com/orbitbits/smog/commit/dd3095ab81d44d806d73ba9d03acfdaf57387f26))
+
+  The source code is public and licensed as GPL-3.0-only. The name and the logo stay reserved.
+  smog --credits shows the license.
+- **Breaking:** Built-in window and stable block device wipe ([e76ba54](https://github.com/orbitbits/smog/commit/e76ba546c19fad40c3d14e9a0dae9610637ecd8b))
+
+  Window:
+  - replace the Zenity dialogs with one Iced window for confirmation,
+    progress and result, enabled by SMOG_USE_GUI=1
+  - start the work only after the window opens, so a missing display never
+    destroys anything
+  - closing the window stops the operation and the report says so
+
+  Block devices:
+  - leave the experimental state
+  - show model, size and partitions before the typed confirmation, in the
+    terminal or in the window
+  - refuse read-only and empty devices
+  - discard in aligned pieces and fail when samples show that the device
+    ignored it
+  - reread the partition table after wiping a whole disk
+
+  Credits show the new product and author pages. The unreleased --man
+  option is removed.
+
+  BREAKING CHANGE: SMOG_USE_ZENITY is replaced by SMOG_USE_GUI.
+- **Breaking:** Safe targets, truthful results and new wipe options ([fd22802](https://github.com/orbitbits/smog/commit/fd22802222e4cf8a89fd8ea58f4fc0afbeca4610))
+
+  Safety:
+  - never follow symbolic links or replace neighbor files when renaming
+  - refuse /, HOME and its ancestors; skip nested mount points
+  - refuse block devices in use, including below LUKS, LVM and RAID
+  - clean trash metadata and the trash of mounted volumes
+
+  Results:
+  - report every failure and return 1 on failure and 2 on invalid usage
+  - keep working when the output is closed
+
+  New options: --dry-run, --verify, --force, --keep, --free-space, --json,
+  --completions and --man.
+
+  Performance: one rename per file, fewer syncs, a user-space random
+  generator and LTO. The binary no longer requires AVX2.
+
+  BREAKING CHANGE: -n is the exact number of passes (default 3 for files),
+  the exit status reflects failures and * no longer matches hidden files.
 
 ### Bug Fixes
 
-- A random rename could overwrite an unrelated file in the same directory. The rename now never replaces an existing entry.
-- Symbolic link targets could be destroyed. Links are now removed without touching what they point to.
-- Empty directories outside the processed tree could be removed through symbolic links.
-- The disk guard now refuses any device in use: mounted, active swap, or below LUKS, LVM or RAID layers. It opens the device exclusively.
-- Trash entries were processed twice, and `info/*.trashinfo` files and the trash of mounted volumes were left behind.
-- Paths that are not valid UTF-8 no longer break the output; glob patterns must be valid UTF-8.
-- A panic when the output was closed has been fixed.
-- Closing the progress window stops before the next file.
+- **deps:** Update dependencies with security advisories ([076f6b8](https://github.com/orbitbits/smog/commit/076f6b8db8b45e1a6bfe26a6edf3cc7316182937))
 
-### Performance
+  serde_json and crossbeam-epoch had published advisories and the chacha20 version in use was yanked.
+- **packaging:** Repair the Debian build paths and update the Arch files to 0.4.0 ([12dd862](https://github.com/orbitbits/smog/commit/12dd862fa060461cde5ff7963076b8eb24943144))
+- **release:** Never rebuild or replace a published version ([1b72339](https://github.com/orbitbits/smog/commit/1b72339354cab3f64d7fe5116acb57218c12447d))
 
-- Far fewer syncs per file: one rename per file instead of one per character of the name.
-- A user-space random generator produces the random passes.
-- Release builds use link-time optimization (thin LTO).
-- The binary no longer requires AVX2.
+  The tag is created only after the build and the signature, so a failed run
+  can be repeated. The git-cliff download is checked against its checksum.
+- **installer:** Verify the binary against the published SHA256SUMS ([dc15836](https://github.com/orbitbits/smog/commit/dc15836ff6981ae15531e4439d2ba75f36909a5c))
+
+## [0.3.0] - 2026-04-26
+
+### Features
+
+- Implement secure block-device wipe engine with auto mode and safeguards ([92f3264](https://github.com/orbitbits/smog/commit/92f3264dbcb0c3d682dea02849118a1daed947ef))
+
+## [0.1.0] - 2026-04-26
+
+### Bug Fixes
+
+- Add permission in release_job: ([d36cc6a](https://github.com/orbitbits/smog/commit/d36cc6a8d2627a610c860f57fd6e4732b0556bb0))
+- Change release: to release_job: in ci.yml ([3ba468b](https://github.com/orbitbits/smog/commit/3ba468b933bdadd142fb259f6d41aee9e06546fc))
+- **clippy:** Use checked_div for percent calc (clean.rs:248) ([de52b51](https://github.com/orbitbits/smog/commit/de52b51881e271f2ab08c3c45f6f2d511d6c0e27))
+
+  clippy::manual_checked_ops
+
+  replace manual zero-check + division with:
+  saturating_mul + checked_div
+
+  avoids division by zero and passes -D warnings
+
