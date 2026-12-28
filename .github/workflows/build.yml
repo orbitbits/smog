@@ -1,0 +1,97 @@
+name: Build
+
+# Builds the binary and the packages. Called by ci.yml and release.yml; it uses no
+# secrets.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  binary:
+    name: Binary
+    runs-on: ubuntu-latest
+    container: rockylinux:9
+
+    steps:
+      # Without git, the checkout has no history and the binary has no commit.
+      - name: Install git
+        run: dnf --quiet --assumeyes install git
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Install the build tools
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tools/scripts/setup-build-image.sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          rustup toolchain install
+          make dist
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: smog-binary
+          path: dist/*
+          if-no-files-found: error
+
+  package:
+    name: Package (${{ matrix.format }})
+    needs: binary
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        format: [deb, rpm]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Download binary
+        uses: actions/download-artifact@v8
+        with:
+          name: smog-binary
+          path: dist
+
+      - name: Build package
+        env:
+          FORMAT: ${{ matrix.format }}
+        run: |
+          chmod +x dist/smog-*-linux-x86_64
+          packaging/build.sh "$FORMAT"
+
+      - name: Lint package
+        env:
+          FORMAT: ${{ matrix.format }}
+        run: packaging/check.sh lint "$FORMAT"
+
+      - name: Install, run and remove package
+        env:
+          FORMAT: ${{ matrix.format }}
+        run: packaging/check.sh test "$FORMAT"
+
+      # orbitbits/packaging downloads these artifacts by name.
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: smog-${{ matrix.format }}
+          path: dist/*.${{ matrix.format }}
+          if-no-files-found: error
+          retention-days: 30

@@ -1,55 +1,94 @@
-
-
-variables:
-  PACKAGE_REGISTRY_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/${CI_PROJECT_NAME}/${CI_COMMIT_TAG}"
-
-# --- JOB: Build Linux ---
-build-linux:
-  stage: build
-  image: rust:latest
+.release:
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+
+build-linux:
+  extends: .release
+  stage: build
+  image: rockylinux:9
+  variables:
+    GIT_DEPTH: 0
   script:
-    - "apt-get update && apt-get install -y jq wget xz-utils file"
-    - "VERSION=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[] | select(.name == \"ashen\") | .version')"
-    - "cargo build --release"
-    - "strip target/release/ashen || true"
-    - "mkdir -p dist"
-    - "cp target/release/ashen dist/ashen-${VERSION}-linux-x86_64"
-    - "echo $VERSION > dist/version.txt"
+    - tools/scripts/setup-build-image.sh
+    - export PATH="$HOME/.cargo/bin:$PWD/.tools:$PATH"
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - test "v$(tools/scripts/version.sh)" = "$CI_COMMIT_TAG"
+    - rustup toolchain install
+    - make dist
+    - tools/scripts/install-tool.sh git-cliff "$PWD/.tools"
+    - tools/scripts/changelog.sh notes > release-notes.md
   artifacts:
     paths:
       - dist/
+      - release-notes.md
 
-# --- JOB: Release ---
-release-creation:
-  stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
-  rules:
-    - if: $CI_COMMIT_TAG =~ /^v/
-  needs: ["build-linux"]
-  before_script:
-    - "apk add --no-cache gnupg curl bash"
+package-deb:
+  extends: .release
+  stage: package
+  image: debian:13
+  needs: [build-linux]
   script:
-    - "cd dist"
-    - "sha256sum ashen-* > SHA256SUMS"
-    - 'printf "%s" "$GPG_PRIVATE_KEY" | gpg --batch --import'
-    - 'echo "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign SHA256SUMS'
-    # Uploads com caminhos explícitos para evitar erros de expansão de shell
-    - "curl --header \"JOB-TOKEN: $CI_JOB_TOKEN\" --upload-file SHA256SUMS \"${PACKAGE_REGISTRY_URL}/SHA256SUMS\""
-    - "curl --header \"JOB-TOKEN: $CI_JOB_TOKEN\" --upload-file SHA256SUMS.asc \"${PACKAGE_REGISTRY_URL}/SHA256SUMS.asc\""
-    # Usando comandos shell simples para capturar os nomes
-    - "FILE_RAW=$(ls ashen-*-linux-x86_64) && curl --header \"JOB-TOKEN: $CI_JOB_TOKEN\" --upload-file \"$FILE_RAW\" \"${PACKAGE_REGISTRY_URL}/ashen-x86_64\""
+    - packaging/build.sh deb
+    - apt-get -qq update
+    - apt-get -qq install -y --no-install-recommends ./dist/*.deb
+    - sh packaging/smoke.sh "${CI_COMMIT_TAG#v}"
+  artifacts:
+    paths:
+      - dist/*.deb
 
+package-rpm:
+  extends: .release
+  stage: package
+  image: fedora:latest
+  needs: [build-linux]
+  script:
+    - dnf --quiet --assumeyes install rpm-build
+    - packaging/build.sh rpm
+    - dnf --quiet --assumeyes install ./dist/*.rpm
+    - sh packaging/smoke.sh "${CI_COMMIT_TAG#v}"
+  artifacts:
+    paths:
+      - dist/*.rpm
+
+upload:
+  extends: .release
+  stage: package
+  image: alpine:latest
+  needs: [build-linux]
+  variables:
+    REGISTRY_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/smog/${CI_COMMIT_TAG}"
+  before_script:
+    - apk add --no-cache bash coreutils curl gnupg
+  script:
+    - tools/scripts/sign.sh
+    - |
+      for file in "smog-${CI_COMMIT_TAG#v}-linux-x86_64" SHA256SUMS SHA256SUMS.sig; do
+        curl --fail --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+          --upload-file "dist/$file" "$REGISTRY_URL/$file"
+      done
+      echo "VERSION=${CI_COMMIT_TAG#v}" > release.env
+      echo "REGISTRY_URL=$REGISTRY_URL" >> release.env
+  artifacts:
+    reports:
+      dotenv: release.env
+
+# GitLab adds the source code archives.
+release:
+  extends: .release
+  stage: release
+  image: registry.gitlab.com/gitlab-org/cli:latest
+  needs: [build-linux, upload, package-deb, package-rpm]
+  script:
+    - echo "Creating the release $CI_COMMIT_TAG"
   release:
-    name: "Version $CI_COMMIT_TAG"
-    description: "Automatic release for version $CI_COMMIT_TAG"
-    tag_name: "$CI_COMMIT_TAG"
+    tag_name: $CI_COMMIT_TAG
+    name: Smog $VERSION
+    description: ./release-notes.md
     assets:
       links:
-        - name: "Linux Binary (Raw)"
-          url: "${PACKAGE_REGISTRY_URL}/ashen-x86_64"
-        - name: "SHA256 Checksums"
-          url: "${PACKAGE_REGISTRY_URL}/SHA256SUMS"
-        - name: "GPG Signature"
-          url: "${PACKAGE_REGISTRY_URL}/SHA256SUMS.asc"
+        - name: smog-$VERSION-linux-x86_64
+          url: $REGISTRY_URL/smog-$VERSION-linux-x86_64
+        - name: SHA256SUMS
+          url: $REGISTRY_URL/SHA256SUMS
+        - name: SHA256SUMS.sig
+          url: $REGISTRY_URL/SHA256SUMS.sig

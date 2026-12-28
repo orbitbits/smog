@@ -1,142 +1,173 @@
-name: Smog Release
+name: Release
+
+# Every push to main whose version (Cargo.toml) has no tag yet becomes a release.
+# A published version is a record: it is never built or published again.
 
 on:
-  workflow_call:
-    secrets:
-      GPG_KEY_ID:
-        required: true
-      GPG_PASSPHRASE:
-        required: true
-      GPG_PRIVATE_KEY:
-        required: true
+  push:
+    branches: [main]
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  # ----- A published version is a record: never build or publish it again -----
-  check:
+  prepare:
+    name: Prepare release commit
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
-      released: ${{ steps.tag.outputs.released }}
+      version: ${{ steps.version.outputs.version }}
+      release_sha: ${{ steps.commit.outputs.release_sha }}
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Check whether the version was already released
-        id: tag
+        id: version
         run: |
-          TAG="v$(grep '^version' Cargo.toml | head -1 | cut -d '"' -f2)"
-
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "$TAG was already released, skipping"
+          version=$(tools/scripts/version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "v$version was already released. Nothing to do."
             echo "released=true" >> "$GITHUB_OUTPUT"
           else
             echo "released=false" >> "$GITHUB_OUTPUT"
           fi
 
-  release:
-    needs: check
-    if: needs.check.outputs.released == 'false'
+      - name: Install tools
+        if: steps.version.outputs.released == 'false'
+        run: |
+          rustup toolchain install
+          tools/scripts/install-tool.sh pandoc "$RUNNER_TEMP/bin"
+          tools/scripts/install-tool.sh git-cliff "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Check
+        if: steps.version.outputs.released == 'false'
+        run: make check docs-version-check
+
+      - name: Generate files
+        if: steps.version.outputs.released == 'false'
+        run: make man third-party changelog
+
+      # A push made with GITHUB_TOKEN does not start workflows. "[skip ci]" is left
+      # out on purpose: GitLab would also skip the pipeline of the tag.
+      - name: Commit generated files
+        id: commit
+        if: steps.version.outputs.released == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md LICENSE-THIRD-PARTY.md docs/man/dist
+          if git diff --cached --quiet; then
+            echo "The generated files are up to date."
+          else
+            git commit -m "chore(release): prepare v$VERSION"
+            # Fails when main moved on; the newer push has its own run.
+            git push origin HEAD:main
+          fi
+          echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: prepare
+    if: needs.prepare.outputs.release_sha != ''
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.prepare.outputs.release_sha }}
+
+  publish:
+    name: Publish release
+    needs: [prepare, build]
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.version.outputs.version }}
+    permissions:
+      contents: write
 
     steps:
-      # ----- CHECKOUT -----
-      - uses: actions/checkout@v4
+      - name: Checkout release commit
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.release_sha }}
 
-      # ----- INSTALL RUST -----
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Download binary
+        uses: actions/download-artifact@v8
+        with:
+          name: smog-binary
+          path: dist
 
-      # ----- GET VERSION -----
-      - name: Get version
-        id: version
+      - name: Write release notes
         run: |
-          VERSION=$(grep '^version' Cargo.toml | head -1 | cut -d '"' -f2)
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          tools/scripts/install-tool.sh git-cliff "$RUNNER_TEMP/bin"
+          PATH="$RUNNER_TEMP/bin:$PATH" tools/scripts/changelog.sh notes > "$RUNNER_TEMP/notes.md"
 
-      # ----- INSTALL git-cliff -----
-      - name: Install git-cliff
-        run: |
-          wget https://github.com/orhun/git-cliff/releases/download/v1.3.1/git-cliff-1.3.1-x86_64-unknown-linux-musl.tar.gz
-          echo "0f9fe4bc2057442f98976948638b54527a673f0c196dda8e328ad9e18666bd92  git-cliff-1.3.1-x86_64-unknown-linux-musl.tar.gz" | sha256sum -c -
-          tar -xzf git-cliff-1.3.1-x86_64-unknown-linux-musl.tar.gz
-          sudo mv git-cliff-*/git-cliff /usr/local/bin/
-
-      # ----- CHANGELOG -----
-      - name: Generate changelog
-        run: git-cliff --config cliff.toml --tag "v${{ steps.version.outputs.version }}" -o CHANGELOG.md
-
-      - name: Load changelog
-        run: |
-          echo "CHANGELOG<<EOF" >> $GITHUB_ENV
-          cat CHANGELOG.md >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
-
-      # ----- BUILD -----
-      - name: Build
-        run: |
-          mkdir -p dist
-          cargo build --release --locked
-          cp target/release/smog dist/smog-${{ steps.version.outputs.version }}-linux-x86_64
-
-      # ----- Generate SHA256 -----
-      - name: Generate SHA256
-        run: |
-          cd dist
-          sha256sum smog* > SHA256SUMS
-
-      # ----- Sign SHA256SUMS with GPG -----
       - name: Sign SHA256SUMS
-        run: |
-          cd dist
-
-          echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --yes --allow-secret-key-import --import
-
-          echo "${{ secrets.GPG_PASSPHRASE }}" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
-            --detach-sign \
-            --local-user "${{ secrets.GPG_KEY_ID }}" \
-            SHA256SUMS
-
-      # ----- Save the dist file for the publish job -----
-      - name: Upload dist artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: dist
-          path: dist/
-
-      # ----- CREATE TAG -----
-      # Only after the build and the signature, so a failed run can be repeated.
-      - name: Create git tag
-        run: |
-          TAG="v${{ steps.version.outputs.version }}"
-          git tag "$TAG"
-          git push origin "$TAG"
-
-      # ----- RELEASE -----
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.version.outputs.version }}
-          name: Release ${{ steps.version.outputs.version }}
-          body: |
-            ## Release v${{ steps.version.outputs.version }}
-
-            ${{ env.CHANGELOG }}
-          files: dist/*
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+        run: tools/scripts/sign.sh
 
-  # ----- Call the publish command after the release -----
-  publish:
-    needs: release
-    uses: ./.github/workflows/publish.yml
-    with:
-      version: ${{ needs.release.outputs.version }}
-    secrets: inherit
+      # Only after the build and the signature. When this job is repeated, a tag of
+      # the same commit is accepted.
+      - name: Create tag
+        env:
+          TAG: v${{ needs.prepare.outputs.version }}
+        run: |
+          current=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
+          if [ -z "$current" ]; then
+            git tag "$TAG"
+            git push origin "refs/tags/$TAG"
+          elif [ "$current" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::$TAG already exists on another commit"
+            exit 1
+          fi
+
+      # GitHub adds the "Source code" archives.
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.prepare.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release create "$TAG" --verify-tag --title "Smog $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "dist/smog-$VERSION-linux-x86_64" dist/SHA256SUMS dist/SHA256SUMS.sig
+
+  # orbitbits/packaging refuses a run with failed jobs and downloads the artifacts
+  # smog-deb and smog-rpm from it, so this must be the last job.
+  publish-packages:
+    name: Publish DEB and RPM
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions: {}
+
+    steps:
+      - name: Ask orbitbits/packaging to publish
+        env:
+          ORBITBITS_PACKAGING_TOKEN: ${{ secrets.ORBITBITS_PACKAGING_TOKEN }}
+        run: |
+          GH_TOKEN=$(printf '%s' "$ORBITBITS_PACKAGING_TOKEN" | tr -d '\r\n')
+          export GH_TOKEN
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::ORBITBITS_PACKAGING_TOKEN is not set. Set it and run this job again."
+            exit 1
+          fi
+          for format in deb rpm; do
+            gh api repos/orbitbits/packaging/dispatches \
+              -f event_type=publish-package \
+              -f "client_payload[package_type]=$format" \
+              -f "client_payload[source_repository]=$GITHUB_REPOSITORY" \
+              -f "client_payload[run_id]=$GITHUB_RUN_ID" \
+              -f "client_payload[artifact_pattern]=smog-$format"
+          done

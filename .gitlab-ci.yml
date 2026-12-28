@@ -1,6 +1,12 @@
+# GitLab runs the tests on every push and publishes a signed release when the tag
+# created by the GitHub release arrives (`make sync-release`). It never creates
+# tags, so both sides always publish the same commit.
+#
+# Protected variables: GPG_PRIVATE_KEY, GPG_PASSPHRASE and GPG_KEY_ID.
 stages:
   - test
   - build
+  - package
   - release
 
 include:

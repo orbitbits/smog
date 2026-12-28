@@ -2,65 +2,110 @@ name: CI
 
 on:
   push:
-    branches: ["main", "master"]
+    branches: [main]
   pull_request:
-    branches: ["main", "master"]
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  check:
+    name: Check
     runs-on: ubuntu-latest
-
     outputs:
       version: ${{ steps.version.outputs.version }}
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Get version
         id: version
-        run: |
-          VERSION=$(grep '^version' Cargo.toml | head -1 | cut -d '"' -f2)
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+        run: echo "version=$(tools/scripts/version.sh)" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Cache cargo
+        uses: actions/cache@v6
         with:
-          components: rustfmt, clippy
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
 
-      - name: Run fmt
-        working-directory: ./smog
-        run: cargo fmt --all -- --check
+      - name: Check format, lints and tests
+        run: make check
 
-      - name: Run clippy
-        working-directory: ./smog
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Check scripts
+        run: shellcheck tools/*.sh tools/scripts/*.sh packaging/*.sh hooks/*
 
-      - name: Run tests
-        working-directory: ./smog
-        run: cargo test --workspace --locked
+  generated:
+    name: Generated files
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check documentation version, man page and third-party licenses
+        run: |
+          rustup toolchain install
+          tools/scripts/install-tool.sh pandoc "$RUNNER_TEMP/bin"
+          PATH="$RUNNER_TEMP/bin:$PATH" make generated-check
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check licenses, sources and advisories
+        uses: EmbarkStudios/cargo-deny-action@v2
+
+  # On main, release.yml builds the packages of a new version.
+  packages:
+    name: Packages
+    if: github.event_name == 'pull_request'
+    needs: check
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ github.sha }}
 
   # ----- Update badges (Gist) -----
   update_badges:
-    needs: test
+    needs: check
     runs-on: ubuntu-latest
+    permissions: {}
     if: always() && github.event_name == 'push'
 
     steps:
       - name: Set status
         id: status
         run: |
-          if [ "${{ needs.test.result }}" = "success" ]; then
-            echo "status=passing" >> $GITHUB_OUTPUT
-            echo "color=brightgreen" >> $GITHUB_OUTPUT
+          if [ "${{ needs.check.result }}" = "success" ]; then
+            echo "status=passing" >> "$GITHUB_OUTPUT"
+            echo "color=brightgreen" >> "$GITHUB_OUTPUT"
           else
-            echo "status=failed" >> $GITHUB_OUTPUT
-            echo "color=critical" >> $GITHUB_OUTPUT
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+            echo "color=critical" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Update badge (CI + version)
+        env:
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
         run: |
           curl -f -s -X PATCH \
-          -H "Authorization: token ${{ secrets.GIST_TOKEN }}" \
+          -H "Authorization: token $GIST_TOKEN" \
           -H "Content-Type: application/json" \
           -d "{
             \"files\": {
@@ -68,7 +113,7 @@ jobs:
                 \"content\": \"{\\\"schemaVersion\\\":1,\\\"label\\\":\\\"ci\\\",\\\"message\\\":\\\"${{ steps.status.outputs.status }}\\\",\\\"color\\\":\\\"${{ steps.status.outputs.color }}\\\"}\"
               },
               \"smog-version.json\": {
-                \"content\": \"{\\\"schemaVersion\\\":1,\\\"label\\\":\\\"version\\\",\\\"message\\\":\\\"v${{ needs.test.outputs.version }}\\\",\\\"color\\\":\\\"blue\\\"}\"
+                \"content\": \"{\\\"schemaVersion\\\":1,\\\"label\\\":\\\"version\\\",\\\"message\\\":\\\"v${{ needs.check.outputs.version }}\\\",\\\"color\\\":\\\"blue\\\"}\"
               },
               \"smog-target.json\": {
                 \"content\": \"{\\\"schemaVersion\\\":1,\\\"label\\\":\\\"target\\\",\\\"message\\\":\\\"linux-x86_64\\\",\\\"color\\\":\\\"informational\\\"}\"
@@ -76,12 +121,3 @@ jobs:
             }
           }" \
           https://api.github.com/gists/9cd2e99c8f6108b24fb04994bfe37644
-
-  # ---- Release pipeline ----
-  release_job:
-    needs: test
-    if: github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-    uses: ./.github/workflows/release.yml
-    secrets: inherit
