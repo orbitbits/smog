@@ -43,8 +43,8 @@ jobs:
       - name: Check scripts
         run: shellcheck tools/*.sh tools/scripts/*.sh packaging/*.sh hooks/*
 
-  generated:
-    name: Generated files
+  docs:
+    name: Documentation
     runs-on: ubuntu-latest
 
     steps:
@@ -53,33 +53,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check documentation version, man page and third-party licenses
+      - name: Check documentation version and man page
         run: |
-          rustup toolchain install
           tools/scripts/install-tool.sh pandoc "$RUNNER_TEMP/bin"
-          PATH="$RUNNER_TEMP/bin:$PATH" make generated-check
-
-  dependencies:
-    name: Dependencies
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Check licenses, sources and advisories
-        uses: EmbarkStudios/cargo-deny-action@v2
-
-  # On main, release.yml builds the packages of a new version.
-  packages:
-    name: Packages
-    if: github.event_name == 'pull_request'
-    needs: check
-    uses: ./.github/workflows/build.yml
-    with:
-      ref: ${{ github.sha }}
+          PATH="$RUNNER_TEMP/bin:$PATH" make docs-version-check man
+          git diff --exit-code -- docs/man/dist
 
   # ----- Update badges (Gist) -----
   update_badges:

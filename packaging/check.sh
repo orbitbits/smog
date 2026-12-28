@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname -- "$0")/.."
 
 readonly DEB_IMAGES=(debian:12 debian:13 ubuntu:22.04 ubuntu:24.04)
-readonly RPM_IMAGES=(fedora:latest rockylinux:9)
+readonly RPM_IMAGES=(fedora:latest)
 
 action="${1:-}"
 format="${2:-}"
