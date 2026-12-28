@@ -2,6 +2,8 @@
 
 AUR packaging for **Smog**
 
+> The maintained AUR packaging is the `smog-aur` repository. The steps below describe the AUR workflow.
+
 ---
 
 ## 🔧 Maintainer workflow (AUR)
@@ -61,13 +63,13 @@ rm -rf src pkg *.pkg.tar.zst(N) *.tar.gz(N) *.log(N)
 
 ## 🔁 Updating package when a new GitHub tag is released
 
-Example: new tag `v0.3.2`
+Example: new tag `v0.4.0`
 
 1. Update version in `PKGBUILD`:
 
 ```sh
 # edit PKGBUILD
-pkgver=0.3.2
+pkgver=0.4.0
 ```
 
 2. Recalculate checksums:
@@ -86,7 +88,7 @@ makepkg --printsrcinfo > .SRCINFO
 
 ```sh
 git add PKGBUILD .SRCINFO
-git commit -m "bump to 0.3.2"
+git commit -m "bump to 0.4.0"
 git push
 ```
 

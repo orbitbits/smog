@@ -19,21 +19,21 @@
 
 ## Introduction
 
-`Smog` is a data sanitization utility designed to **saturate files, directories, and entire volumes**, transforming them into an impenetrable and unrecoverable digital fog.
+`Smog` is a data sanitization utility designed to **saturate files, directories, and entire volumes**, transforming them into a dense and unreadable digital fog.
 
-While conventional deletion only removes pointers, smog attacks the physical structure of the information. It injects "particles" of random noise through layers of deliberate overwriting, ensuring that visibility to forensic tools is reduced to zero. The result is not just an empty file, but a dense cloud of entropy where recovery is statistically impossible.
+While conventional deletion only removes pointers, smog attacks the physical structure of the information. It injects "particles" of random noise through layers of deliberate overwriting, so the original content is replaced before the file is removed. The result is not just an empty file, but a cloud of entropy in place of the data. Recovery becomes impractical on most storage, but the real outcome depends on the filesystem and the device (see [Limits](#limits)).
 
-Built to be more ruthless than traditional utilities, smog treats data destruction like an industrial pollution event: a precise, low-visibility, and absolutely effective operation.
+Built to be more thorough than traditional utilities, smog treats data destruction like an industrial pollution event: a precise, low-visibility operation.
 
 With `smog`, you can:
 
-- **Smother Information:** Overwrite sensitive data with algorithms that guarantee maximum entropy.
-- **Dissipate Evidence:** Clean free space and entire devices, eliminating latent traces.
-- **Zero Visibility:** Prevent reconstruction by digital forensics and forensic analysis methods.
-- **Controlled Pollution:** Apply deterministic or random destruction patterns as needed.
-- **Leave nothing behind:** Ensure what remains on disk is pure noise — not recoverable information
+- **Smother Information:** Overwrite sensitive data with random and patterned data before removing it.
+- **Dissipate Evidence:** Clean free space and entire devices, and remove the traces of data that was deleted before.
+- **Zero Visibility:** Make the original content unreadable to ordinary tools and most recovery software.
+- **Controlled Pollution:** Choose the exact number of passes. The pattern sequence is fixed and always ends with random data.
+- **Leave nothing behind:** Remove the overwritten files and their names, or keep the files with `--keep`.
 
-`Smog` doesn't just erase the past. It **vaporizes it into a toxic fog for any data recovery specialist**.
+`Smog` doesn't just erase the past. It **replaces the content before the name is removed**.
 
 ## Overview
 
@@ -41,17 +41,17 @@ With `smog`, you can:
 
 While common deletion mechanisms remove only filesystem references, `smog` operates at the data layer by performing repeated overwrite passes intended to eliminate recoverable remnants from the underlying storage medium. Its purpose is to reduce the feasibility of practical forensic recovery through deterministic, operator‑controlled overwrite procedures.
 
-The tool is designed around explicit execution and observable behavior. Each operation targets specific paths or devices, applies a defined number of overwrite iterations, and provides progress feedback so the operator can verify that the destruction process has been completed as intended.
+The tool is designed around explicit execution and observable behavior. Each operation targets specific paths or devices, applies a defined number of overwrite passes, and provides progress feedback so the operator can verify that the destruction process has been completed as intended. `--dry-run` shows what would be done before anything changes, and `--verify` reads the last pass back to check it.
 
 `smog` supports:
 
 - Secure overwriting of individual files and directory trees
 - Free space wiping to remove traces of previously deleted data
 - Full device wiping using the same overwrite methodology
-- Configurable iteration counts to match different sensitivity requirements
-- Terminal‑based progress output or optional GUI feedback
+- An exact, configurable number of passes to match different sensitivity requirements
+- Terminal‑based progress output, optional GUI feedback, or a JSON report for scripts
 
-`smog` is intended for environments where sensitive data must be removed with stronger guarantees than standard deletion provides, without relying on implicit behavior or opaque utilities.
+`smog` is intended for environments where sensitive data must be removed with stronger protection than standard deletion provides, without relying on implicit behavior or opaque utilities.
 
 The objective is not file removal, but data neutralization through entropy‑driven overwriting.
 
@@ -69,32 +69,55 @@ You can install without downloading anything by running the script directly from
 bash <(curl -fsSL {{ site.url }}/smog/installer/linux.sh)
 ```
 
-The installer downloads binaries from the public distribution branch `binaries` in `orbitbits/smog`.
+The installer downloads binaries from the public distribution branch `binaries` in `orbitbits/smog`. It checks the SHA256 of the downloaded binary against the published `SHA256SUMS` before installing it.
 
 ## Usage
 
-You can use the built-in CLI options to target specific files, change iterations, or let it auto-clean all trash directories detected:
+You can use the built-in CLI options to target specific files, change the number of passes, or wipe free space. Run `smog` as your regular user: root is only accepted to wipe block devices.
 
 ```text
 smog [OPTIONS] [TARGETS]...
+smog [OPTIONS] --trash
+smog [OPTIONS] --free-space <DIR>
 ```
 
 ### Options
 
-- `[TARGETS]...`: one or more files/folders/glob patterns (for example `*.txt` or `my/folder/*.txt`)
-- `--trash`: empty the trash securely
-- `--confirm`: ask for confirmation before removing
-- `-n, --iterations <N>`: overwrite iterations (`3` by default for files/folders and `1` for block devices)
-- `--mode <MODE>`: block device mode (`overwrite` or `discard`, default is internal `auto`)
-- `-k, --kill`: safely remove and close the terminal (terminal only)
+- `[TARGETS]...`: files, folders, block devices or glob patterns (for example `*.txt` or `my/folder/*.txt`). Symbolic links are removed; they are never followed. `*` does not match hidden files.
+- `--trash`: empty your trash and the trash of each mounted volume. Cannot be combined with targets.
+- `--free-space <DIR>`: overwrite the free space of the filesystem that contains `DIR`
+- `--confirm`: ask for confirmation before starting
+- `--dry-run`: show what would be done without changing anything
+- `-n, --iterations <N>`: exact number of overwrite passes, from `1` to `100` (`3` by default for files and folders, `1` for block devices and free space)
+- `--verify`: read the last pass back and compare it before removing the file
+- `--force`: also destroy read-only files, adding owner read and write permission first
+- `--keep`: overwrite the content but keep the files, with the same size (long form only). Cannot be combined with `--trash` or `--free-space`
+- `--mode <MODE>`: block device mode (`overwrite` or `discard`, default is `auto`). Only applies to block devices
+- `--json`: write a JSON report to stdout and send messages to stderr
+- `-k, --kill`: close the terminal after everything succeeds (terminal only)
+- `--completions <SHELL>`: print a shell completion script (for example `bash`, `zsh` or `fish`)
+- `--man`: print the man page
 - `-c, --credits`: show credits
 - `-V, --version`: display the version
+
+### Pass Sequence
+
+The passes follow a fixed sequence: `0x55`, `0xAA` and random data, repeated in that order. The last pass is always random, so the final content never shows a fixed pattern. For example, `-n 3` writes `0x55`, `0xAA` and random data, and `-n 5` writes `0x55`, `0xAA`, random, `0x55` and random.
+
+### Exit Status
+
+- `0`: everything was done
+- `1`: something failed, was skipped or was canceled
+- `2`: invalid usage
 
 ### Examples
 
 ```sh
 # Remove file without confirmation
 smog file.txt
+
+# Show what would be destroyed, without changing anything
+smog my_folder --dry-run
 
 # Remove folder with confirmation
 smog my_folder --confirm
@@ -103,42 +126,86 @@ smog my_folder --confirm
 smog '*.txt'
 smog 'my/folder/*.txt'
 
+# Five passes, then read the last pass back before removing the file
+smog secret.txt -n 5 --verify
+
+# Overwrite the content but keep the file, with the same size
+smog secret.txt --keep
+
+# Destroy a read-only file that you own
+smog --force readonly.txt
+
 # Empty trash without confirmation
 smog --trash
 
 # Empty trash with confirmation
 smog --trash --confirm
 
-# Wipe block device (root only, mode auto)
-sudo smog /dev/sdX # EXPERIMENTAL
+# Overwrite the free space of the filesystem that contains your home (no root)
+smog --free-space ~
+smog --free-space ~ -n 2
 
-# Force device wipe mode
-sudo smog /dev/sdX --mode overwrite # EXPERIMENTAL
-sudo smog /dev/sdX --mode discard # EXPERIMENTAL
+# Write a JSON report for scripts (messages go to stderr)
+smog --json file.txt > report.json
+
+# Print a shell completion script
+smog --completions bash > smog.bash
+
+# Wipe block device (root only, mode auto) [EXPERIMENTAL]
+sudo smog /dev/sdX
+
+# Force device wipe mode [EXPERIMENTAL]
+sudo smog /dev/sdX --mode overwrite
+sudo smog /dev/sdX --mode discard
 ```
+
+### Limits
+
+`smog` can only overwrite the blocks that the storage asks it to write. Some storage keeps data that overwriting does not reach:
+
+- **Copy-on-write and log-structured filesystems** (such as btrfs, zfs, bcachefs and f2fs) write new data to other blocks instead of replacing the old ones. Old blocks may remain until they are reused, and snapshots or other copies made by the filesystem can keep the data. `smog` warns when a file is on one of these filesystems.
+- **SSDs and flash storage** may remap writes and keep spare blocks that overwriting cannot reach. `smog` warns when a file is on an SSD.
+- **Hard links**: the content is overwritten for every name of the file, but only the name you gave is removed.
+- **Free space** wiping does not reach blocks reserved for root, filesystem metadata, unused space inside existing files, or SSD spare blocks. The filesystem stays full until the operation ends, so other programs may fail to write meanwhile.
+- **`--verify`** reads back only the last pass, after asking the kernel to drop the cached pages of the file.
+- **Devices** in `discard` mode depend on the drive: the drive decides if and when the data is erased.
 
 ### Disk Wiper Safety Model [EXPERIMENTAL]
 
 When the target is a block device, `smog` runs in disk-wipe mode with strict safeguards:
 
-- Requires root privileges for device wipe operations
+- Requires root privileges for device wipe operations. Dry runs do not need root.
+- Refuses devices that are in use:
+  - mounted devices
+  - active swap devices
+  - devices below an in-use layer such as LUKS, LVM or RAID (for example, the disk under an encrypted `/home`)
+  - devices on the disk that holds `/`
+- Opens the device exclusively, so the kernel refuses it if another driver holds it, and it cannot be mounted during the wipe.
 - Uses `auto` mode internally when `--mode` is not specified:
-  - HDD: `overwrite`
-  - SSD: `discard` (with fallback to overwrite when discard is unavailable)
-- Requires explicit destructive confirmation:
+  - `overwrite` for HDDs, and for SSDs when `-n` or `--verify` is given
+  - `discard` for SSDs that support it, when neither `-n` nor `--verify` is given
+- Defaults to `1` pass in overwrite mode. `-n` and `--verify` only apply to overwrite mode.
+- Requires explicit destructive confirmation in a terminal:
   - `Type "WIPE /dev/sdX" to continue`
-- Refuses dangerous targets:
-  - refuses `/`
-  - refuses devices that appear to back the current root filesystem
-- Prints technical warning for discard behavior:
-  - `Warning: discard support may vary depending on device.`
+- Prints technical warnings for discard behavior and SSD spare blocks:
+  - `Discard tells the drive that the data is unused; the drive decides if and when it is erased.`
+
+### Exit Status and Safety Checks
+
+- `smog` never follows a symbolic link: only the link itself is removed.
+- Mount points inside a folder are skipped and reported as skipped (exit status `1`).
+- `/`, your home directory and any directory that contains your home directory are refused.
+- `--trash`, `--free-space`, and file targets are refused when run as root. Root is only accepted to wipe block devices.
+- Files are overwritten before they are removed. If a file was replaced after it was scanned, it is not touched.
 
 ### Environment Variables
 
-`smog` supports the following environment variables to control its user interface and progress bar behavior:
+`smog` supports the following environment variables to control its user interface and processing:
 
 - `SMOG_USE_ZENITY=1`: Use Zenity dialogs for confirmation and progress (GUI mode)
 - `SMOG_USE_PROGRESSBAR=1`: Use only one terminal progress bar from `indicatif`, based on the total number of files
+- `SMOG_THREADS=N`: Number of files processed at the same time (default: the number of CPUs)
+- `NO_COLOR=1`: Disable colors
 
 If `SMOG_USE_PROGRESSBAR=1` is set, it takes precedence over `SMOG_USE_ZENITY=1`.
 Without `SMOG_USE_PROGRESSBAR=1`, the default terminal progress remains:
@@ -152,18 +219,19 @@ smog: file.txt ▓▓▓▓▓▓▓▓▓▓  100%
 ```sh
 SMOG_USE_ZENITY=1 smog ~/my_folder
 SMOG_USE_PROGRESSBAR=1 smog ~/my_folder
+SMOG_THREADS=2 NO_COLOR=1 smog ~/my_folder
 ```
 
 These variables are optional and can be set for a better user experience. See `smog --help` for more details.
 
 ## Verifying Binary Integrity
 
-For each published version, the distribution bundle includes a `SHA256SUMS` file in the public binary channel.
+For each published version, the distribution bundle includes a `SHA256SUMS` file in the public binary channel, and a `SHA256SUMS.sig` signature. See [SECURITY.md](SECURITY.md) for how to verify the signature.
 
 ```sh
-# Example for version 0.1.0
-curl -fsSLO https://raw.githubusercontent.com/orbitbits/smog/binaries/v0.1.0/smog-0.1.0-linux-x86_64
-curl -fsSLO https://raw.githubusercontent.com/orbitbits/smog/binaries/v0.1.0/SHA256SUMS
+# Example for version 0.4.0
+curl -fsSLO https://raw.githubusercontent.com/orbitbits/smog/binaries/v0.4.0/smog-0.4.0-linux-x86_64
+curl -fsSLO https://raw.githubusercontent.com/orbitbits/smog/binaries/v0.4.0/SHA256SUMS
 
 sha256sum -c SHA256SUMS
 ```
