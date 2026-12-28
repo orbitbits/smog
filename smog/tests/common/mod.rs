@@ -4,6 +4,8 @@
 //! - only relative targets inside the temporary directory; refusals of `/` and HOME are covered by
 //!   unit tests that collect targets without destroying them;
 //! - never `--trash`, which reaches the trash of every volume mounted on the machine.
+// `allow-unwrap-in-tests` only covers functions marked with `#[test]`.
+#![allow(clippy::unwrap_used)]
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
