@@ -87,23 +87,29 @@ info "Version: $VERSION_TAG"
 info "Download: $DOWNLOAD_URL"
 
 TMP_FILE=$(mktemp)
+trap 'rm -f "$TMP_FILE"' EXIT
 
 # ===== Download =====
 if curl -fL --progress-bar "$DOWNLOAD_URL" -o "$TMP_FILE"; then
   success "Download complete"
 else
   error "Download failed"
-  rm -f "$TMP_FILE"
   exit 1
 fi
 
-# ===== Integrity (basic) =====
-if command -v sha256sum >/dev/null 2>&1; then
-  # info "SHA256:"
-  # sha256sum "$TMP_FILE"
-  HASH=$(sha256sum "$TMP_FILE" | awk '{print $1}')
-  info "SHA256: $HASH"
+# ===== Integrity =====
+command -v sha256sum >/dev/null || { error "sha256sum is required"; exit 1; }
+
+EXPECTED=$(curl -fsSL "${BASE_URL}/v${VERSION}/SHA256SUMS" \
+  | awk -v name="$BIN_NAME" '$2 == name || $2 == "*" name { print $1 }') || EXPECTED=""
+[[ -z "$EXPECTED" ]] && { error "Could not get the published checksum"; exit 1; }
+
+HASH=$(sha256sum "$TMP_FILE" | cut -d ' ' -f 1)
+if [[ "$HASH" != "$EXPECTED" ]]; then
+  error "Checksum mismatch: expected $EXPECTED, got $HASH"
+  exit 1
 fi
+success "SHA256 verified: $HASH"
 
 # ===== Install =====
 require_root
@@ -111,8 +117,6 @@ require_root
 title "Installing to ${INSTALL_DIR}"
 
 $SUDO install -Dm755 "$TMP_FILE" "${INSTALL_DIR}/${NAME}"
-
-rm -f "$TMP_FILE"
 
 success "Installation complete!"
 info "Run: ${NAME}"
