@@ -1,6 +1,6 @@
 ---
 name: release-packaging
-description: Versions, changelog, signed releases on GitHub and GitLab, DEB and RPM packages, the installer and the workflows of Smog. Use when changing the version, cliff.toml, packaging/, tools/, the Makefile or the .github/ and .gitlab/ pipelines.
+description: Versions, changelog, signed releases on GitHub, DEB and RPM packages, the installer and the workflows of Smog. Use when changing the version, cliff.toml, packaging/, tools/, the Makefile or the .github/ workflows.
 ---
 
 # Release and packaging
@@ -24,7 +24,8 @@ tag. Otherwise: checks, generated files, commit, binary, packages, package tests
 signature, tag, GitHub release and, at the end, the request to
 `orbitbits/packaging`, which publishes the packages.
 
-GitLab publishes the same tag after `make sync-release`. It never creates tags.
+Releases exist only on GitHub. GitLab is a mirror that runs the tests;
+`make sync-release` sends it `main` and the tag.
 
 So merging a new version into `main` **is** the release. Do it only when the user
 asks.
@@ -32,8 +33,10 @@ asks.
 ## Rules
 
 - A published version is never rebuilt, replaced or retagged. Fix with a new one.
-- The binary is built in `rockylinux:9` because of its glibc (2.34). A newer image
-  would stop it from running on older distributions.
+- The binary is built on the `ubuntu-22.04` runner because of its glibc (2.35). A newer
+  runner would stop it from running on older distributions.
+- No `container:` in the workflows: there, writing to `GITHUB_PATH` can remove the
+  system folders from `PATH`, and that broke the first 0.4.0 release.
 - The packages carry the binary of the release. They do not compile, download or run
   scripts during the installation.
 - The DEB uses `xz`: `lintian` rejects the `zstd` that Ubuntu uses by default.
