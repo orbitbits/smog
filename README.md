@@ -8,12 +8,12 @@
 <h1 align="center">Turn data into unreadable noise.</h1>
 
 [![CI](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/williamcanin/9cd2e99c8f6108b24fb04994bfe37644/raw/smog-ci.json)](https://github.com/orbitbits/smog/actions)
-[![Version](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/williamcanin/9cd2e99c8f6108b24fb04994bfe37644/raw/smog-version.json)](https://github.com/orbitbits/smog/tree/binaries)
+[![Version](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/williamcanin/9cd2e99c8f6108b24fb04994bfe37644/raw/smog-version.json)](https://github.com/orbitbits/smog/releases)
 ![Target](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/williamcanin/9cd2e99c8f6108b24fb04994bfe37644/raw/smog-target.json)
 ![Rust](https://img.shields.io/badge/rust-stable-orange)
 ![Lint](https://img.shields.io/badge/lint-clippy-blue)
-[![Installer](https://img.shields.io/badge/installer-script-blue)](https://github.com/orbitbits/smog/tree/main/installer)
-[![License](https://img.shields.io/badge/license-proprietary-red)](LICENSE)
+[![Installer](https://img.shields.io/badge/installer-script-blue)](https://orbitbits.com/smog/#install)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 <!-- ![AUR version](https://img.shields.io/aur/version/smog-bin) -->
 <!-- ![Size](https://img.shields.io/badge/size-2.1MB-blue) -->
 
@@ -67,15 +67,69 @@ The terminal mode does not need them.
 
 ## Install
 
-### Automatic Installation (Any Linux Distribution)
+### Installer script (any Linux distribution)
 
-You can install without downloading anything by running the script directly from the official repository:
+The script installs `/usr/local/bin/smog` and the man page `/usr/local/share/man/man1/smog.1`. It runs on `x86_64` only.
 
 ```sh
-bash <(curl -fsSL {{ site.url }}/smog/installer/linux.sh)
+curl -fsSL https://orbitbits.com/smog/linux.sh | sh
 ```
 
-The installer downloads binaries from the public distribution branch `binaries` in `orbitbits/smog`. It checks the SHA256 of the downloaded binary against the published `SHA256SUMS` before installing it.
+Install a specific version, or list the available versions:
+
+```sh
+curl -fsSL https://orbitbits.com/smog/linux.sh | sh -s -- 0.4.0
+curl -fsSL https://orbitbits.com/smog/linux.sh | sh -s -- --versions
+```
+
+The script downloads the binary from the [GitHub releases](https://github.com/orbitbits/smog/releases) and checks its SHA256 against `SHA256SUMS`. If the checksum does not match, nothing is installed.
+
+### Debian and Ubuntu (APT)
+
+```sh
+# Import GPG key
+curl -fsSL https://packages.orbitbits.com/keys/orbitbits.gpg \
+  | sudo gpg --dearmor -o /usr/share/keyrings/orbitbits.gpg
+
+# Add repository
+echo "deb [signed-by=/usr/share/keyrings/orbitbits.gpg] https://packages.orbitbits.com/deb stable main" \
+  | sudo tee /etc/apt/sources.list.d/orbitbits.list
+
+# Install
+sudo apt update && sudo apt install smog
+```
+
+### Fedora and RPM-based distributions (DNF)
+
+```sh
+# Import GPG key
+sudo rpm --import https://packages.orbitbits.com/keys/orbitbits.gpg
+
+# Add repository
+sudo dnf config-manager addrepo \
+  --from-repofile=https://packages.orbitbits.com/rpm/orbitbits.repo
+
+# Install
+sudo dnf install smog
+```
+
+### Arch Linux (AUR)
+
+```sh
+yay -S smog-bin
+```
+
+### Building from source
+
+Building uses the Rust toolchain pinned in `rust-toolchain.toml` (1.94.1):
+
+```sh
+git clone https://github.com/orbitbits/smog.git
+cd smog
+make release
+```
+
+The binary is written to `target/release/smog`.
 
 ## Usage
 
@@ -253,32 +307,55 @@ SMOG_THREADS=2 NO_COLOR=1 smog ~/my_folder
 
 These variables are optional and can be set for a better user experience. See `smog --help` for more details.
 
-## Verifying Binary Integrity
+## Verifying binary integrity
 
-For each published version, the distribution bundle includes a `SHA256SUMS` file in the public binary channel, and a `SHA256SUMS.sig` signature. See [SECURITY.md](SECURITY.md) for how to verify the signature.
+Each release is on [GitHub releases](https://github.com/orbitbits/smog/releases). A release has the binary, `SHA256SUMS`, and `SHA256SUMS.sig`, the signature of `SHA256SUMS`.
 
 ```sh
 # Example for version 0.4.0
-curl -fsSLO https://raw.githubusercontent.com/orbitbits/smog/binaries/v0.4.0/smog-0.4.0-linux-x86_64
-curl -fsSLO https://raw.githubusercontent.com/orbitbits/smog/binaries/v0.4.0/SHA256SUMS
+curl -fsSLO https://github.com/orbitbits/smog/releases/download/v0.4.0/smog-0.4.0-linux-x86_64
+curl -fsSLO https://github.com/orbitbits/smog/releases/download/v0.4.0/SHA256SUMS
+curl -fsSLO https://github.com/orbitbits/smog/releases/download/v0.4.0/SHA256SUMS.sig
 
+# Check the signature of the checksums, then the binary
+gpg --verify SHA256SUMS.sig SHA256SUMS
 sha256sum -c SHA256SUMS
 ```
 
+The release key has the fingerprint `DE28149E82A46E5182C42E716FC4906130203368`. See [SECURITY.md](SECURITY.md) for how to import it.
+
 ## Uninstall
 
-Uninstalling is as easy as installing, just use the `--uninstall` flag:
+Use the method that installed `smog`:
 
 ```sh
-bash <(curl -fsSL {{ site.url }}/smog/installer/linux.sh) --uninstall
+# Installer script
+curl -fsSL https://orbitbits.com/smog/linux.sh | sh -s -- --uninstall
+
+# Debian and Ubuntu
+sudo apt remove smog
+
+# Fedora and RPM-based distributions
+sudo dnf remove smog
+
+# Arch Linux
+sudo pacman -R smog-bin
 ```
 
-## Community
+## Contributing and policies
 
-- [Contributing](https://github.com/orbitbits/smog/blob/main/CONTRIBUTING.md){:target="_blank"}
-- [Trademark Policy](https://github.com/orbitbits/smog/blob/main/TRADEMARK_POLICY.md){:target="_blank"}
-- [License](https://github.com/orbitbits/smog/blob/main/LICENSE){:target="_blank"}
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Trademark Policy](TRADEMARK_POLICY.md)
+
+## License
+
+`smog` is free software. It is licensed under the GNU General Public License, version 3 only (GPL-3.0-only). See [LICENSE](LICENSE). The program comes with no warranty.
+
+The name `smog` and the logo are reserved. The license does not grant rights to them. See [TRADEMARK_POLICY.md](TRADEMARK_POLICY.md) and [.github/logo/LICENSE](.github/logo/LICENSE).
+
+Third-party licenses are listed in [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md).
 
 ---
 
-© [OrbitBits]({{ site.url }}) - All rights reserved.
+Copyright © 2026 [OrbitBits](https://orbitbits.com)

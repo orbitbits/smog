@@ -1,6 +1,18 @@
-# Verifying Binary Integrity
+# Security Policy
+
+## Reporting a vulnerability
+
+Report a security issue privately with GitHub private vulnerability reporting:
+
+https://github.com/orbitbits/smog/security/advisories/new
+
+Do not open a public issue for a vulnerability.
+
+## Verifying binary integrity
 
 For security-conscious users, we provide cryptographic signatures for all releases. This ensures that the binaries you download haven't been tampered with.
+
+The installer script checks the SHA256 of the binary only. It does not check the signature. To check the signature, follow the steps below.
 
 ## Prerequisites
 
@@ -13,11 +25,19 @@ To verify signatures, you first need to import the project's public key:
 
 ```sh
 # Import the public key from a keyserver (e.g., keys.openpgp.org)
-gpg --keyserver keys.openpgp.org --recv-keys E6A5CC75350F3DCE
+gpg --keyserver keys.openpgp.org --recv-keys DE28149E82A46E5182C42E716FC4906130203368
 
 # Or, download our public key at https://github.com/orbitbits/pubkey/blob/main/pubkey.asc
 gpg --import pubkey.asc
 ```
+
+Check the fingerprint before you trust the key. The fingerprint of the release key is:
+
+```text
+DE28 149E 82A4 6E51 82C4 2E71 6FC4 9061 3020 3368
+```
+
+Run `gpg --fingerprint` on the imported key and compare it with the line above.
 
 ## Verifying the Binary
 

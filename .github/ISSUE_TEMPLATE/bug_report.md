@@ -1,6 +1,6 @@
 ---
 name: Bug Report
-about: Create a report to help us improve Stash
+about: Create a report to help us improve Smog
 title: "[BUG] "
 labels: bug
 assignees: ''
@@ -22,7 +22,7 @@ A clear and concise description of what you expected to happen.
 **Environment (please complete the following information):**
  - OS: [e.g. Ubuntu 22.04, Pop!_OS]
  - Rust Version [e.g. 1.70.0]
- - ashen Version [e.g. 0.1.0]
+ - Smog version (`smog --version`)
 
 **Additional context**
 Add any other context about the problem here.
