@@ -1,4 +1,4 @@
-# Ashen Trademark and Visual Identity Policy
+# Smog Trademark and Visual Identity Policy
 
 Copyright (c) 2026 OrbitBits.
 
@@ -14,13 +14,13 @@ This policy governs the use of the `smog` name and visual identity.
 
 ---
 
-## 2. Open Source Projects
+## 2. Source Code License
 
-`smog` projects may be open source and licensed under their respective software licenses.
+The source code of `smog` is licensed under the GNU General Public License, version 3 only (GPL-3.0-only). See the `LICENSE` file.
 
-These licenses apply only to the source code.
+This license applies only to the source code.
 
-They do NOT grant permission to use the `smog` name, logo, or visual identity for promotional or commercial purposes.
+It does NOT grant permission to use the `smog` name, logo, or visual identity for promotional or commercial purposes.
 
 ---
 
@@ -28,8 +28,8 @@ They do NOT grant permission to use the `smog` name, logo, or visual identity fo
 
 You may:
 
-- Reference `smog` factually (e.g., "Created using `smog`"). - Include links to the official OrbitBits repositories.
-
+- Reference `smog` factually (e.g., "Created using `smog`").
+- Include links to the official OrbitBits repositories.
 - Mention `smog` in documentation or educational material.
 
 - Use the logo when creating direct links to an official `smog` project (unaltered).
@@ -58,9 +58,9 @@ You MAY NOT:
 
 Any commercial use of the `smog` name or logo requires express written authorization.
 
---- For questions, please contact:
+For questions, please contact:
 
-[contact.orbitbits@gmail.com](contact.orbitbits@gmail.com)
+[contact.orbitbits@gmail.com](mailto:contact.orbitbits@gmail.com)
 
 ---
 

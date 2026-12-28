@@ -20,7 +20,10 @@ pub const APP_AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
 pub const APP_REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
 /// Product page
-pub const APP_PAGE: &str = "https://orbitbits.com/smog";
+pub const APP_PAGE: &str = env!("CARGO_PKG_HOMEPAGE");
+
+/// SPDX identifier of the license
+pub const APP_LICENSE: &str = env!("CARGO_PKG_LICENSE");
 
 /// Copyright year
 pub const COPYRIGHT_YEAR: &str = env!("COPYRIGHT_YEAR");
@@ -50,6 +53,7 @@ pub fn credits_string() -> String {
      Date: {}\n\n\
     {sep}\n\
      Copyright © {} {}\n\
+     License: {}\n\
      Page: {}\n\
     {sep}",
     APP_NAME,
@@ -61,6 +65,7 @@ pub fn credits_string() -> String {
     GIT_DATE,
     COPYRIGHT_YEAR,
     PROJECT_MAINTAINER,
+    APP_LICENSE,
     APP_PAGE
   )
 }
@@ -70,8 +75,9 @@ mod tests {
   use super::*;
 
   #[test]
-  fn credits_point_to_the_current_pages() {
+  fn credits_show_the_license_and_the_current_pages() {
     let credits = credits_string();
+    assert!(credits.contains("\nLicense: GPL-3.0-only\n"));
     assert!(credits.contains("\nPage: https://orbitbits.com/smog\n"));
     assert!(credits.contains("<https://williamcanin.orbitbits.com>"));
   }
