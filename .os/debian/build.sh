@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Author: William C. Canin <https://williamcanin.github.io>
+# Author: William C. Canin <https://williamcanin.orbitbits.com>
 
 set -euo pipefail
 
@@ -95,7 +95,8 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Maintainer: William Canin <seu@email.com>
-Depends: libc6
+Depends: libc6, libgcc-s1
+Suggests: libxkbcommon0, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0
 Description: Turn data into unreadable noise.
  A CLI tool that overwrites and removes files, trash, free space and devices.
 EOF

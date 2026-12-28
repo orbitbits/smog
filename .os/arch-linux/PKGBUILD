@@ -8,6 +8,14 @@ arch=('x86_64')
 url="https://github.com/orbitbits/smog"
 license=('custom')
 depends=('glibc' 'gcc-libs')
+optdepends=(
+  'libxkbcommon: window mode (SMOG_USE_GUI=1)'
+  'wayland: window mode on Wayland'
+  'libx11: window mode on X11'
+  'libxcursor: window mode on X11'
+  'libxi: window mode on X11'
+  'libxkbcommon-x11: window mode on X11'
+)
 install='smog.install'
 conflicts=()
 provides=()
