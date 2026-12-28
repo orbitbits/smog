@@ -4,6 +4,7 @@ mod config;
 mod disk;
 mod file_utils;
 mod free_space;
+mod gui;
 mod icons;
 mod macros;
 mod mounts;
@@ -14,14 +15,14 @@ mod sys_checks;
 mod sysfs;
 mod targets;
 mod trash_utils;
-mod zenity;
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
+use clap_complete::Shell;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::{getppid, getuid};
 
@@ -31,7 +32,9 @@ use crate::clean::{
 use crate::cli::Cli;
 use crate::config::{APP_NAME, SPACE, credits_string};
 use crate::disk::WipeOptions;
+use crate::gui::Outcome;
 use crate::mounts::read_mounts;
+use crate::output::printable;
 use crate::report::Report;
 use crate::shred::ShredOptions;
 use crate::targets::Collector;
@@ -45,23 +48,26 @@ fn main() -> ExitCode {
     println_safe!("{}", credits_string());
     return ExitCode::SUCCESS;
   }
-  if cli.man || cli.completions.is_some() {
-    return print_generated(&cli);
+  if let Some(shell) = cli.completions {
+    return print_completions(shell);
   }
   if cli.json {
     output::send_messages_to_stderr();
   }
 
-  let ui = UiMode::from_env();
-  if ui == UiMode::Zenity && !sys_checks::binary_in_path("zenity") {
-    eprintln_safe!("The following dependencies are missing: zenity");
-    return ExitCode::FAILURE;
-  }
-
   println_safe!("{SPACE}{APP_NAME} — Secure Data Erasure");
-  let report = match run(&cli, ui) {
+  let result = match UiMode::from_env() {
+    Some(ui) => run(&cli, ui),
+    None => {
+      let cli = cli.clone();
+      let work = move |window| run(&cli, UiMode::Gui(window));
+      gui::run(work, describe).unwrap_or_else(|message| Err(Failure::Operation(message)))
+    }
+  };
+  let report = match result {
     Ok(report) => report,
-    Err(message) => {
+    Err(Failure::Usage(message)) => return usage_error(&message),
+    Err(Failure::Operation(message)) => {
       eprintln_safe!("Error: {message}");
       return ExitCode::FAILURE;
     }
@@ -88,18 +94,33 @@ fn main() -> ExitCode {
   ExitCode::SUCCESS
 }
 
-/// Prints the man page or a completion script.
-fn print_generated(cli: &Cli) -> ExitCode {
-  let mut command = Cli::command();
+/// Why nothing was done.
+enum Failure {
+  Usage(String),
+  Operation(String),
+}
+
+impl From<String> for Failure {
+  fn from(message: String) -> Self {
+    Self::Operation(message)
+  }
+}
+
+fn usage(message: &str) -> Failure {
+  Failure::Usage(message.to_string())
+}
+
+fn usage_error(message: &str) -> ExitCode {
+  let _ = Cli::command()
+    .error(ErrorKind::ArgumentConflict, message)
+    .print();
+  ExitCode::from(USAGE_ERROR)
+}
+
+fn print_completions(shell: Shell) -> ExitCode {
   let mut content = Vec::new();
-  let rendered = match cli.completions {
-    Some(shell) => {
-      clap_complete::generate(shell, &mut command, APP_NAME, &mut content);
-      Ok(())
-    }
-    None => clap_mangen::Man::new(command).render(&mut content),
-  };
-  match rendered.and_then(|()| io::stdout().write_all(&content)) {
+  clap_complete::generate(shell, &mut Cli::command(), APP_NAME, &mut content);
+  match io::stdout().write_all(&content) {
     Ok(()) => ExitCode::SUCCESS,
     Err(err) => {
       eprintln_safe!("Error: {err}");
@@ -108,11 +129,37 @@ fn print_generated(cli: &Cli) -> ExitCode {
   }
 }
 
-fn usage_error(message: &str) -> ! {
-  let _ = Cli::command()
-    .error(ErrorKind::ArgumentConflict, message)
-    .print();
-  std::process::exit(i32::from(USAGE_ERROR))
+/// What the window shows at the end.
+fn describe(result: &Result<Report, Failure>) -> Outcome {
+  let report = match result {
+    Ok(report) => report,
+    Err(Failure::Usage(message) | Failure::Operation(message)) => {
+      return Outcome {
+        headline: format!("Error: {message}"),
+        ..Outcome::default()
+      };
+    }
+  };
+  let path = |path: &str| printable(Path::new(path));
+  let problems = report.failed.iter().chain(&report.skipped);
+  let headline = match report.summary.as_str() {
+    "" if report.success() => "Nothing to do.",
+    "" => "Nothing was done.",
+    summary => summary,
+  };
+  Outcome {
+    success: report.success(),
+    headline: headline.to_string(),
+    processed: report
+      .processed
+      .iter()
+      .map(|item| path(&item.path))
+      .collect(),
+    problems: problems
+      .map(|problem| format!("{}: {}", path(&problem.path), problem.reason))
+      .collect(),
+    warnings: report.warnings.clone(),
+  }
 }
 
 fn refuse_superuser() -> Result<(), String> {
@@ -124,7 +171,7 @@ fn refuse_superuser() -> Result<(), String> {
   Ok(())
 }
 
-fn run(cli: &Cli, ui: UiMode) -> Result<Report, String> {
+fn run(cli: &Cli, ui: UiMode) -> Result<Report, Failure> {
   let mut report = Report {
     dry_run: cli.dry_run,
     ..Report::default()
@@ -144,7 +191,8 @@ fn run(cli: &Cli, ui: UiMode) -> Result<Report, String> {
   if let Some(dir) = &cli.free_space {
     refuse_superuser()?;
     if confirmed(&options, "Overwrite all free space?", &mut report) {
-      free_space::wipe(dir, cli.iterations.unwrap_or(1), cli.dry_run, &mut report);
+      let passes = cli.iterations.unwrap_or(1);
+      free_space::wipe(dir, passes, cli.dry_run, options.ui.window(), &mut report);
       let size = report::human_size(report.bytes());
       let done = if cli.dry_run {
         "Dry run: free space to overwrite"
@@ -176,7 +224,7 @@ fn run(cli: &Cli, ui: UiMode) -> Result<Report, String> {
 
   if targets.devices.is_empty() {
     if cli.mode.is_some() {
-      usage_error("--mode only applies to block devices");
+      return Err(usage("--mode only applies to block devices"));
     }
     refuse_superuser()?;
     if !targets.is_empty() {
@@ -186,14 +234,16 @@ fn run(cli: &Cli, ui: UiMode) -> Result<Report, String> {
   }
 
   if !(targets.files.is_empty() && targets.links.is_empty() && targets.directories.is_empty()) {
-    usage_error("block devices cannot be combined with files or folders");
+    return Err(usage(
+      "block devices cannot be combined with files or folders",
+    ));
   }
   if cli.keep || cli.force {
-    usage_error("--keep and --force do not apply to block devices");
+    return Err(usage("--keep and --force do not apply to block devices"));
   }
   let discard = matches!(cli.mode, Some(cli::CliDiskMode::Discard));
   if discard && (cli.verify || cli.iterations.is_some()) {
-    usage_error("--verify and --iterations require --mode overwrite");
+    return Err(usage("--verify and --iterations require --mode overwrite"));
   }
   let wipe_options = WipeOptions {
     mode: cli.mode.map(Into::into),
@@ -201,6 +251,6 @@ fn run(cli: &Cli, ui: UiMode) -> Result<Report, String> {
     verify: cli.verify,
     dry_run: cli.dry_run,
   };
-  wipe_devices(&targets.devices, &wipe_options, &mut report);
+  wipe_devices(&targets.devices, &wipe_options, &options.ui, &mut report);
   Ok(report)
 }

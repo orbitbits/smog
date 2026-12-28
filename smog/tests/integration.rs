@@ -6,26 +6,29 @@ use std::process::Command;
 use tempfile::tempdir;
 
 #[test]
-#[ignore = "requires GUI (zenity)"]
-fn test_smog_with_zenity_env() {
-  if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-    return;
-  }
-
+fn window_without_a_display_touches_nothing() {
   let dir = tempdir().unwrap();
-  let file_path = dir.path().join("test_file_env.txt");
-  fs::write(&file_path, "env test").unwrap();
-
-  let exe = env!("CARGO_BIN_EXE_smog");
-
-  let status = Command::new(exe)
-    .arg(file_path.to_str().unwrap())
-    .env("SMOG_USE_ZENITY", "1")
-    .status()
-    .expect("Failed to execute smog with zenity env");
-
-  assert!(status.success());
-  assert!(!file_path.exists());
+  let file = dir.path().join("file");
+  fs::write(&file, "content").unwrap();
+  // No variable at all, and a display that does not exist.
+  for display in [None, Some(":54321")] {
+    let mut command = common::smog(dir.path());
+    command
+      .arg("file")
+      .env("SMOG_USE_GUI", "1")
+      .env_remove("WAYLAND_DISPLAY")
+      .env_remove("WAYLAND_SOCKET")
+      .env_remove("DISPLAY");
+    if let Some(display) = display {
+      command.env("DISPLAY", display);
+    }
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{display:?}");
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("cannot open a window"), "{message}");
+    assert!(!message.contains("panicked"), "{message}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "content");
+  }
 }
 
 #[test]
@@ -145,10 +148,8 @@ fn keep_overwrites_and_verifies_without_removing() {
 }
 
 #[test]
-fn generates_man_page_and_completions() {
+fn generates_completions() {
   let dir = tempdir().unwrap();
-  let man = common::run(dir.path(), &["--man"]);
-  assert!(String::from_utf8_lossy(&man.stdout).contains(".TH smog"));
   for shell in ["bash", "zsh", "fish"] {
     let script = common::run(dir.path(), &["--completions", shell]);
     assert!(script.status.success());

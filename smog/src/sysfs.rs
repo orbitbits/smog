@@ -71,30 +71,42 @@ impl Sysfs {
       .unwrap_or_else(|| name.to_string())
   }
 
+  /// Names of the partitions of a disk.
+  pub fn partitions(&self, name: &str) -> BTreeSet<String> {
+    let Some(dir) = self.dir(name) else {
+      return BTreeSet::new();
+    };
+    Self::entries(&dir)
+      .into_iter()
+      .filter(|entry| dir.join(entry).join("partition").exists())
+      .collect()
+  }
+
   /// The device, its partitions and everything built on them (LUKS, LVM, RAID).
   pub fn dependents(&self, name: &str) -> BTreeSet<String> {
-    self.closure(name, |dir| {
-      let partitions = Self::entries(dir)
-        .into_iter()
-        .filter(|entry| dir.join(entry).join("partition").exists());
-      partitions
-        .chain(Self::entries(&dir.join("holders")))
-        .collect()
+    self.closure(name, |name, dir| {
+      let mut above = Self::entries(&dir.join("holders"));
+      above.extend(self.partitions(name));
+      above
     })
   }
 
   /// Physical disks below a device, through any number of layers.
   pub fn backing_disks(&self, name: &str) -> BTreeSet<String> {
-    let layers = self.closure(name, |dir| Self::entries(&dir.join("slaves")));
+    let layers = self.closure(name, |_, dir| Self::entries(&dir.join("slaves")));
     layers.iter().map(|layer| self.whole_disk(layer)).collect()
   }
 
-  fn closure(&self, name: &str, next: impl Fn(&Path) -> Vec<String>) -> BTreeSet<String> {
+  fn closure(&self, name: &str, next: impl Fn(&str, &Path) -> Vec<String>) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
     let mut pending = vec![name.to_string()];
     while let Some(name) = pending.pop() {
       if let Some(dir) = self.dir(&name) {
-        pending.extend(next(&dir).into_iter().filter(|other| !seen.contains(other)));
+        pending.extend(
+          next(&name, &dir)
+            .into_iter()
+            .filter(|other| !seen.contains(other)),
+        );
       }
       seen.insert(name);
     }
@@ -129,6 +141,35 @@ impl Sysfs {
   pub fn size(&self, name: &str) -> Option<u64> {
     let raw = fs::read_to_string(self.dir(name)?.join("size")).ok()?;
     raw.trim().parse::<u64>().ok()?.checked_mul(512)
+  }
+
+  /// Position in bytes of a partition inside its disk; 0 for a whole disk.
+  pub fn start(&self, name: &str) -> u64 {
+    self
+      .dir(name)
+      .and_then(|dir| fs::read_to_string(dir.join("start")).ok())
+      .and_then(|raw| raw.trim().parse::<u64>().ok())
+      .map_or(0, |sectors| sectors.saturating_mul(512))
+  }
+
+  pub fn is_read_only(&self, name: &str) -> bool {
+    self
+      .dir(name)
+      .and_then(|dir| fs::read_to_string(dir.join("ro")).ok())
+      .is_some_and(|raw| raw.trim() == "1")
+  }
+
+  /// Vendor and model of the disk that contains the device, when the driver reports them.
+  pub fn model(&self, name: &str) -> Option<String> {
+    let dir = self.dir(&self.whole_disk(name))?.join("device");
+    let words: Vec<String> = ["vendor", "model"]
+      .iter()
+      .filter_map(|file| fs::read_to_string(dir.join(file)).ok())
+      .map(|raw| raw.trim().to_string())
+      // NVMe and virtio report the vendor as a number.
+      .filter(|word| !word.is_empty() && !word.starts_with("0x"))
+      .collect();
+    (!words.is_empty()).then(|| words.join(" "))
   }
 }
 
@@ -191,10 +232,31 @@ mod tests {
 
     assert_eq!(names(sysfs.dependents("sdc")), "dm-0 sdc sdc1 sdc2");
     assert_eq!(names(sysfs.dependents("sdc2")), "sdc2");
+    assert_eq!(names(sysfs.partitions("sdc")), "sdc1 sdc2");
+    assert_eq!(names(sysfs.partitions("sdc1")), "");
     assert_eq!(names(sysfs.backing_disks("dm-0")), "dm-0 sdc");
     assert_eq!(sysfs.name_of("8:33").as_deref(), Some("sdc1"));
     assert_eq!(sysfs.device_type("sdc1"), DeviceType::Hdd);
     assert_eq!(sysfs.device_type("sda1"), DeviceType::Ssd);
     assert_eq!(sysfs.device_type("missing"), DeviceType::Unknown);
+  }
+
+  #[test]
+  fn reads_the_description_of_a_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let sysfs = fake::sysfs(dir.path());
+    let disk = dir.path().join("class/block/sda");
+    assert_eq!(sysfs.model("sda1"), None);
+    assert!(!sysfs.is_read_only("sda"));
+    assert_eq!(sysfs.start("sda"), 0);
+
+    fs::create_dir(disk.join("device")).unwrap();
+    fs::write(disk.join("device/vendor"), "ATA     \n").unwrap();
+    fs::write(disk.join("device/model"), "Disk 9000  \n").unwrap();
+    fs::write(disk.join("ro"), "1\n").unwrap();
+    fs::write(disk.join("sda1/start"), "2048\n").unwrap();
+    assert_eq!(sysfs.model("sda1").as_deref(), Some("ATA Disk 9000"));
+    assert!(sysfs.is_read_only("sda"));
+    assert_eq!(sysfs.start("sda1"), 1024 * 1024);
   }
 }

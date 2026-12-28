@@ -22,7 +22,7 @@ impl From<CliDiskMode> for WipeMode {
   }
 }
 
-#[derive(Debug, Parser)]
+#[derive(Debug, Clone, Parser)]
 #[command(
   name = config::APP_NAME,
   version = config::APP_VERSION,
@@ -37,7 +37,7 @@ EXAMPLES:
     $ smog my_folder --dry-run  Show what would be destroyed
     $ smog --trash              Empty the trash
     $ smog --free-space ~       Overwrite the free space of the filesystem of ~
-    # smog /dev/sdX             Wipe a block device (root only) [EXPERIMENTAL]
+    # smog /dev/sdX             Wipe a block device (root only)
     # smog /dev/sdX --mode discard
 
 EXIT STATUS:
@@ -46,7 +46,7 @@ EXIT STATUS:
     2  Invalid usage
 
 ENVIRONMENT VARIABLES:
-    SMOG_USE_ZENITY=1         Use Zenity dialogs for confirmation and progress (GUI mode)
+    SMOG_USE_GUI=1            Use a window for confirmation, progress and result
     SMOG_USE_PROGRESSBAR=1    Use one progress bar for the total number of files
     SMOG_THREADS=N            Number of files processed at the same time
     NO_COLOR=1                Disable colors"
@@ -104,10 +104,6 @@ pub struct Cli {
   #[arg(long, value_name = "SHELL", group = "operation", exclusive = true)]
   pub completions: Option<Shell>,
 
-  /// Print the man page
-  #[arg(long, group = "operation", exclusive = true)]
-  pub man: bool,
-
   /// Show credits
   #[arg(short, long, group = "operation", exclusive = true)]
   pub credits: bool,
@@ -130,7 +126,6 @@ mod tests {
       "smog a b -n 1",
       "smog --trash --force",
       "smog --free-space / -n 2",
-      "smog --man",
     ] {
       assert!(accepts(args), "{args}");
     }
@@ -143,7 +138,7 @@ mod tests {
       "smog --trash --mode discard",
       "smog --free-space / a",
       "smog --free-space / --verify",
-      "smog --man a",
+      "smog --man",
       "smog a --kill --dry-run",
     ] {
       assert!(!accepts(args), "{args}");

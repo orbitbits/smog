@@ -13,7 +13,7 @@ pub fn smog(dir: &Path) -> Command {
   command
     .current_dir(dir)
     .env("HOME", "/nonexistent")
-    .env_remove("SMOG_USE_ZENITY")
+    .env_remove("SMOG_USE_GUI")
     .env_remove("SMOG_USE_PROGRESSBAR")
     .stdin(Stdio::null());
   command

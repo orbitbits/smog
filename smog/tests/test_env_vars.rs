@@ -11,7 +11,7 @@ fn test_progressbar_env_var() {
   let status = Command::new(exe)
     .arg(file_path.to_str().unwrap())
     .env("SMOG_USE_PROGRESSBAR", "1")
-    .env_remove("SMOG_USE_ZENITY")
+    .env_remove("SMOG_USE_GUI")
     .status()
     .expect("Failed to execute smog with progressbar env");
   assert!(status.success());

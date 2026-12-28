@@ -110,7 +110,7 @@ pub fn shred_file(
   target: &FileTarget,
   options: &ShredOptions,
   buffer: &mut Vec<u8>,
-  on_chunk: &mut dyn FnMut(u64),
+  on_chunk: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<(), ShredError> {
   let mut previous_mode = None;
   let file = match open_target(&target.path, options.verify) {
@@ -161,7 +161,7 @@ fn overwrite(
   meta: &fs::Metadata,
   options: &ShredOptions,
   buffer: &mut Vec<u8>,
-  on_chunk: &mut dyn FnMut(u64),
+  on_chunk: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> Result<(), ShredError> {
   if meta.len() == 0 {
     return Ok(());
@@ -176,8 +176,8 @@ fn overwrite(
   }
 
   if let Some(mut data) = last
-    && let Some(offset) =
-      find_mismatch(file, size, &mut data, buffer).map_err(io_error("cannot verify"))?
+    && let Some(offset) = find_mismatch(file, size, &mut data, buffer, &mut |_| Ok(()))
+      .map_err(io_error("cannot verify"))?
   {
     return Err(ShredError::Mismatch(offset));
   }
@@ -202,7 +202,7 @@ mod tests {
   }
 
   fn shred(target: &FileTarget, options: ShredOptions) -> Result<(), ShredError> {
-    shred_file(target, &options, &mut Vec::new(), &mut |_| {})
+    shred_file(target, &options, &mut Vec::new(), &mut |_| Ok(()))
   }
 
   #[test]

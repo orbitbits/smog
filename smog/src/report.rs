@@ -1,6 +1,7 @@
 //! Result of an operation: what was destroyed, what failed and what was left alone.
 
 use std::fmt::Display;
+use std::io;
 use std::path::Path;
 
 use serde::Serialize;
@@ -35,6 +36,9 @@ pub struct Report {
   pub failed: Vec<Problem>,
   pub skipped: Vec<Problem>,
   pub warnings: Vec<String>,
+  /// Closing line, shown by the window.
+  #[serde(skip)]
+  pub summary: String,
 }
 
 impl Report {
@@ -56,6 +60,12 @@ impl Report {
   pub fn fail(&mut self, path: &Path, reason: impl Display) {
     show(Icon::Error, &red(format!("{}: {reason}", printable(path))));
     self.failed.push(problem(path, reason));
+  }
+
+  /// Records a failed operation; one stopped by the user also counts as canceled.
+  pub fn fail_io(&mut self, path: &Path, err: &io::Error) {
+    self.canceled |= err.kind() == io::ErrorKind::Interrupted;
+    self.fail(path, err);
   }
 
   pub fn skip(&mut self, path: &Path, reason: impl Display) {
@@ -81,8 +91,9 @@ impl Report {
   }
 
   /// Prints the closing line: `done` when everything worked, the problem counts otherwise.
-  pub fn summarize(&self, done: &str) {
+  pub fn summarize(&mut self, done: &str) {
     if self.success() {
+      self.summary = done.to_string();
       show(Icon::Check, &green(done));
     } else {
       let canceled = if self.canceled { ", canceled" } else { "" };
@@ -91,10 +102,8 @@ impl Report {
         self.failed.len(),
         self.skipped.len()
       );
-      show(
-        Icon::Warning,
-        &yellow(format!("Incomplete: {done} {problems}")),
-      );
+      self.summary = format!("Incomplete: {done} {problems}");
+      show(Icon::Warning, &yellow(&self.summary));
     }
   }
 }

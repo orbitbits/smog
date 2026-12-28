@@ -73,6 +73,14 @@ pub fn prepare_buffer(buffer: &mut Vec<u8>, size: u64) {
   }
 }
 
+/// Error returned by a progress callback when the user stops the operation.
+pub fn stopped() -> io::Error {
+  io::Error::new(
+    io::ErrorKind::Interrupted,
+    "stopped by the user; the operation is incomplete",
+  )
+}
+
 /// Splits `size` bytes into (offset, length) chunks of at most `block` bytes.
 fn chunks(size: u64, block: usize) -> impl Iterator<Item = (u64, usize)> {
   (0..size)
@@ -81,12 +89,14 @@ fn chunks(size: u64, block: usize) -> impl Iterator<Item = (u64, usize)> {
 }
 
 /// Overwrites `size` bytes from the start of the file and waits for them to reach the device.
+///
+/// An error of `on_chunk` stops the pass.
 pub fn overwrite_pass(
   file: &File,
   size: u64,
   data: &mut PassData,
   buffer: &mut Vec<u8>,
-  on_chunk: &mut dyn FnMut(u64),
+  on_chunk: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> io::Result<()> {
   prepare_buffer(buffer, size);
   if matches!(data, PassData::Byte(_)) {
@@ -104,7 +114,7 @@ pub fn overwrite_pass(
     if end.is_multiple_of(FLUSH_INTERVAL) {
       file.sync_data()?;
     }
-    on_chunk(len as u64);
+    on_chunk(len as u64)?;
   }
 
   file.sync_data()
@@ -118,6 +128,7 @@ pub fn find_mismatch(
   size: u64,
   data: &mut PassData,
   buffer: &mut Vec<u8>,
+  on_chunk: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> io::Result<Option<u64>> {
   posix_fadvise(file, 0, 0, PosixFadviseAdvice::POSIX_FADV_DONTNEED)?;
   prepare_buffer(buffer, size);
@@ -129,6 +140,7 @@ pub fn find_mismatch(
     if buffer[..len] != expected[..len] {
       return Ok(Some(offset));
     }
+    on_chunk(len as u64)?;
   }
   Ok(None)
 }
@@ -186,16 +198,38 @@ mod tests {
       let mut again = data.replay();
       let mut written = 0;
       overwrite_pass(temp.as_file(), size, &mut data, &mut buffer, &mut |n| {
-        written += n
+        written += n;
+        Ok(())
       })
       .unwrap();
       assert_eq!(written, size);
       assert_eq!(temp.as_file().metadata().unwrap().len(), size);
       assert_eq!(
-        find_mismatch(temp.as_file(), size, &mut again, &mut buffer).unwrap(),
+        find_mismatch(temp.as_file(), size, &mut again, &mut buffer, &mut |_| Ok(
+          ()
+        ))
+        .unwrap(),
         None
       );
     }
+  }
+
+  #[test]
+  fn an_error_of_the_callback_stops_the_pass() {
+    let size = BLOCK_SIZE as u64 * 4;
+    let temp = NamedTempFile::new().unwrap();
+    let mut data = PassData::new(OverwritePattern::Byte(1)).unwrap();
+    let mut written = 0;
+    let result = overwrite_pass(temp.as_file(), size, &mut data, &mut Vec::new(), &mut |n| {
+      written += n;
+      if written < size / 2 {
+        Ok(())
+      } else {
+        Err(stopped())
+      }
+    });
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+    assert_eq!(temp.as_file().metadata().unwrap().len(), size / 2);
   }
 
   #[test]
@@ -205,14 +239,24 @@ mod tests {
     let mut buffer = Vec::new();
     let mut data = PassData::new(OverwritePattern::Random).unwrap();
     let mut again = data.replay();
-    overwrite_pass(temp.as_file(), size, &mut data, &mut buffer, &mut |_| {}).unwrap();
+    overwrite_pass(
+      temp.as_file(),
+      size,
+      &mut data,
+      &mut buffer,
+      &mut |_| Ok(()),
+    )
+    .unwrap();
 
     let position = BLOCK_SIZE as u64 + 10;
     let mut byte = [0u8; 1];
     temp.as_file().read_exact_at(&mut byte, position).unwrap();
     temp.as_file().write_all_at(&[!byte[0]], position).unwrap();
 
-    let found = find_mismatch(temp.as_file(), size, &mut again, &mut buffer).unwrap();
+    let found = find_mismatch(temp.as_file(), size, &mut again, &mut buffer, &mut |_| {
+      Ok(())
+    })
+    .unwrap();
     assert_eq!(found, Some(BLOCK_SIZE as u64));
   }
 

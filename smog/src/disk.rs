@@ -4,38 +4,38 @@ use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, IsTerminal};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 use crate::config::SPACE;
+use crate::gui::{Handle, Prompt};
 use crate::icons::Icon;
 use crate::mounts::{Mount, read_mounts, unescape};
-use crate::output::{cyan, printable};
+use crate::output::printable;
 use crate::report::{Report, human_size, show};
 use crate::shred::engine::{PassData, find_mismatch, overwrite_pass};
 use crate::shred::patterns;
-use crate::shred::progress::ProgressLine;
+use crate::shred::progress::Progress;
 use crate::sys_checks::is_superuser;
 use crate::sysfs::{DeviceType, Sysfs};
 use crate::{print_safe, println_safe};
 
 const BLKGETSIZE64: libc::c_ulong = 0x8008_1272;
 const BLKDISCARD: libc::c_ulong = 0x1277;
+const BLKRRPART: libc::c_ulong = 0x125F;
 const DEFAULT_PASSES: u32 = 1;
+
+/// Discard is sent in pieces, so there is progress and a chance to stop.
+const DISCARD_CHUNK: u64 = 1024 * 1024 * 1024;
+
+/// Samples compared before and after a discard to detect a device that ignores it.
+const SAMPLES: u64 = 256;
+const SAMPLE_SIZE: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WipeMode {
   Overwrite,
   Discard,
-}
-
-impl WipeMode {
-  fn label(self) -> &'static str {
-    match self {
-      Self::Overwrite => "overwrite",
-      Self::Discard => "discard",
-    }
-  }
 }
 
 pub struct WipeOptions {
@@ -117,40 +117,65 @@ fn active_swaps() -> io::Result<Vec<String>> {
   )
 }
 
+/// Reason why the device cannot be written.
+fn unusable(sysfs: &Sysfs, name: &str) -> Option<&'static str> {
+  if sysfs.is_read_only(name) {
+    return Some("the device is read-only");
+  }
+  (sysfs.size(name) == Some(0)).then_some("the device is empty: no medium or no capacity")
+}
+
 /// Wipes one device after a typed confirmation. The outcome goes to the report; the return value
 /// tells whether the next device may be processed.
-pub fn wipe_block_device(device: &Path, options: &WipeOptions, report: &mut Report) -> bool {
-  match wipe(device, options, report) {
+pub fn wipe_block_device(
+  device: &Path,
+  options: &WipeOptions,
+  window: Option<&Handle>,
+  report: &mut Report,
+) -> bool {
+  match wipe(device, options, window, report) {
     Ok(Some(bytes)) => report.process(device, bytes),
     Ok(None) => report.cancel("Operation canceled: confirmation not received."),
-    Err(err) => report.fail(device, err),
+    Err(err) => report.fail_io(device, &err),
   }
   report.success()
 }
 
-fn wipe(device: &Path, options: &WipeOptions, report: &mut Report) -> io::Result<Option<u64>> {
+fn wipe(
+  device: &Path,
+  options: &WipeOptions,
+  window: Option<&Handle>,
+  report: &mut Report,
+) -> io::Result<Option<u64>> {
   let sysfs = Sysfs::default();
   let name = device_name(device)?;
   if let Some(reason) = usage(&sysfs, &name, &read_mounts()?, &active_swaps()?) {
     return Err(io::Error::other(format!("refusing to wipe: {reason}")));
+  }
+  if let Some(reason) = unusable(&sysfs, &name) {
+    return Err(io::Error::other(reason));
   }
 
   let device_type = sysfs.device_type(&name);
   let discard = sysfs.supports_discard(&name);
   let mode = select_mode(options, device_type, discard);
   if mode == WipeMode::Discard && !discard {
-    return Err(io::Error::other("this device does not support discard"));
+    return Err(io::Error::other(
+      "this device does not support discard; use --mode overwrite",
+    ));
   }
   let passes = options.passes.unwrap_or(DEFAULT_PASSES);
+  let size = sysfs
+    .size(&name)
+    .ok_or_else(|| io::Error::other("cannot read the size"))?;
 
-  println_safe!("[EXPERIMENTAL]");
-  println_safe!(
-    "{SPACE}Block device: {} ({})",
-    printable(device),
-    device_type.label()
-  );
-  println_safe!("{SPACE}Mode: {}", mode.label());
+  let details = describe(&sysfs, device, &name, device_type, mode, passes, size);
+  for line in &details {
+    println_safe!("{SPACE}{line}");
+  }
+  let known_warnings = report.warnings.len();
   if mode == WipeMode::Discard {
+    report.warn("Warning: discard support may vary depending on device.");
     report.warn(
       "Discard tells the drive that the data is unused; the drive decides if and when it is \
        erased. Use --mode overwrite to replace the content.",
@@ -159,9 +184,6 @@ fn wipe(device: &Path, options: &WipeOptions, report: &mut Report) -> io::Result
     report.warn("An SSD keeps spare blocks that overwriting cannot reach.");
   }
   if options.dry_run {
-    let size = sysfs
-      .size(&name)
-      .ok_or_else(|| io::Error::other("cannot read the size"))?;
     return Ok(Some(size));
   }
 
@@ -169,18 +191,44 @@ fn wipe(device: &Path, options: &WipeOptions, report: &mut Report) -> io::Result
     let message = "wiping a device requires root privileges";
     return Err(io::Error::new(io::ErrorKind::PermissionDenied, message));
   }
-  let file = open_exclusive(device, options.verify)?;
-  let size = block_device_size(&file)?;
+  let file = open_exclusive(device)?;
+  // The path may have been replaced, or the medium changed, after the checks above.
+  let opened = file.metadata()?.rdev();
+  let opened = format!("{}:{}", libc::major(opened), libc::minor(opened));
+  if sysfs.device_number(&name) != Some(opened) || block_device_size(&file)? != size {
+    return Err(io::Error::other("the device changed during the checks"));
+  }
 
-  println_safe!("{SPACE}Size: {}\n", human_size(size));
-  println_safe!("{SPACE}This will PERMANENTLY ERASE all data on this device.\n");
-  if !confirm(device)? {
+  let accepted = match window {
+    Some(window) => window.confirm(Prompt {
+      title: "Wipe a block device".to_string(),
+      details: details
+        .into_iter()
+        .chain(IRREVERSIBLE.map(ToString::to_string))
+        .collect(),
+      warnings: report.warnings[known_warnings..].to_vec(),
+      phrase: Some(phrase(device)),
+      accept: "Wipe",
+    }),
+    None => confirm(device)?,
+  };
+  if !accepted {
     return Ok(None);
   }
 
   match mode {
-    WipeMode::Overwrite => wipe_overwrite(&file, device, size, passes, options.verify)?,
-    WipeMode::Discard => wipe_discard(&file, size)?,
+    WipeMode::Overwrite => wipe_overwrite(&file, device, size, passes, options.verify, window)?,
+    WipeMode::Discard => {
+      let ranges = discard_ranges(sysfs.start(&name), size);
+      if let Some(warning) = wipe_discard(&file, device, size, ranges, window)? {
+        report.warn(warning);
+      }
+    }
+  }
+  if sysfs.whole_disk(&name) == name {
+    // SAFETY: BLKRRPART takes no argument. It only makes the kernel forget the old partitions;
+    // devices without partition support reject it, which changes nothing.
+    unsafe { libc::ioctl(file.as_raw_fd(), BLKRRPART) };
   }
   show(
     Icon::Check,
@@ -189,11 +237,42 @@ fn wipe(device: &Path, options: &WipeOptions, report: &mut Report) -> io::Result
   Ok(Some(size))
 }
 
+/// Description that lets the user recognize the device before confirming.
+fn describe(
+  sysfs: &Sysfs,
+  device: &Path,
+  name: &str,
+  device_type: DeviceType,
+  mode: WipeMode,
+  passes: u32,
+  size: u64,
+) -> Vec<String> {
+  let mut lines = vec![format!(
+    "Detected block device: {} ({})",
+    printable(device),
+    device_type.label()
+  )];
+  if let Some(model) = sysfs.model(name) {
+    lines.push(format!("Model: {}", printable(Path::new(&model))));
+  }
+  lines.push(format!("Size: {}", human_size(size)));
+  let partitions = sysfs.partitions(name);
+  if !partitions.is_empty() {
+    let partitions: Vec<_> = partitions.into_iter().collect();
+    lines.push(format!("Partitions: {}", partitions.join(", ")));
+  }
+  lines.push(match mode {
+    WipeMode::Overwrite => format!("Selected mode: overwrite ({passes} pass(es))"),
+    WipeMode::Discard => "Selected mode: discard".to_string(),
+  });
+  lines
+}
+
 /// `O_EXCL` on a block device makes the kernel refuse one that is mounted or held by another
 /// driver. The descriptor stays open, so the device cannot be mounted during the wipe.
-fn open_exclusive(device: &Path, read: bool) -> io::Result<File> {
+fn open_exclusive(device: &Path) -> io::Result<File> {
   let file = OpenOptions::new()
-    .read(read)
+    .read(true)
     .write(true)
     .custom_flags(libc::O_EXCL)
     .open(device)
@@ -207,12 +286,25 @@ fn open_exclusive(device: &Path, read: bool) -> io::Result<File> {
   Ok(file)
 }
 
+const IRREVERSIBLE: [&str; 2] = [
+  "This will PERMANENTLY ERASE all data on this device.",
+  "This action is irreversible.",
+];
+
+fn phrase(device: &Path) -> String {
+  format!("WIPE {}", printable(device))
+}
+
 fn confirm(device: &Path) -> io::Result<bool> {
   if !io::stdin().is_terminal() {
     return Err(io::Error::other("the confirmation requires a terminal"));
   }
-  let expected = format!("WIPE {}", printable(device));
-  print_safe!("{SPACE}Type \"{expected}\" to continue: ");
+  println_safe!("");
+  for line in IRREVERSIBLE {
+    println_safe!("{SPACE}{line}");
+  }
+  let expected = phrase(device);
+  print_safe!("\n{SPACE}Type \"{expected}\" to continue: ");
   let mut input = String::new();
   io::stdin().read_line(&mut input)?;
   Ok(input.trim() == expected)
@@ -224,6 +316,7 @@ fn wipe_overwrite(
   size: u64,
   passes: u32,
   verify: bool,
+  window: Option<&Handle>,
 ) -> io::Result<()> {
   let mut buffer = Vec::new();
   let mut last = None;
@@ -231,38 +324,122 @@ fn wipe_overwrite(
     let mut data = PassData::new(pattern)?;
     last = verify.then(|| data.replay());
     let label = format!("{} (pass {}/{passes})", printable(device), index + 1);
-    let mut progress = ProgressLine::new(label, size);
+    let mut progress = Progress::new(window, label, size);
     let result = overwrite_pass(file, size, &mut data, &mut buffer, &mut |bytes| {
       progress.advance(bytes)
     });
-    match result {
-      Ok(()) => progress.finish(),
-      Err(err) => {
-        progress.abandon();
-        return Err(err);
-      }
-    }
+    progress.end(&result);
+    result?;
   }
 
   if let Some(mut data) = last {
-    println_safe!("{SPACE}{}", cyan("Verifying the last pass..."));
-    if let Some(offset) = find_mismatch(file, size, &mut data, &mut buffer)? {
-      return Err(io::Error::other(format!(
+    let label = format!("{} (verifying)", printable(device));
+    let mut progress = Progress::new(window, label, size);
+    let result = find_mismatch(file, size, &mut data, &mut buffer, &mut |bytes| {
+      progress.advance(bytes)
+    })
+    .and_then(|mismatch| match mismatch {
+      Some(offset) => Err(io::Error::other(format!(
         "verification failed near byte {offset}"
-      )));
-    }
+      ))),
+      None => Ok(()),
+    });
+    progress.end(&result);
+    result?;
   }
   Ok(())
 }
 
-fn wipe_discard(file: &File, size: u64) -> io::Result<()> {
-  let range = [0u64, size];
-  // SAFETY: BLKDISCARD reads two u64 (offset, length) from the pointer, which `range` provides.
-  let rc = unsafe { libc::ioctl(file.as_raw_fd(), BLKDISCARD, &range) };
-  if rc < 0 {
-    Err(io::Error::last_os_error())
-  } else {
-    file.sync_all()
+/// Splits a device that starts at `start` of its disk into (offset, length) pieces.
+///
+/// The drive ignores blocks covered only in part, so the cuts are aligned to the disk and not
+/// to the partition.
+fn discard_ranges(start: u64, size: u64) -> impl Iterator<Item = (u64, u64)> {
+  let mut offset = 0;
+  std::iter::from_fn(move || {
+    let to_boundary = DISCARD_CHUNK - (start + offset) % DISCARD_CHUNK;
+    let len = to_boundary.min(size - offset);
+    let range = (offset, len);
+    offset += len;
+    (len > 0).then_some(range)
+  })
+}
+
+/// Discards the ranges and checks samples. Returns a warning when part of the data remains.
+fn wipe_discard(
+  file: &File,
+  device: &Path,
+  size: u64,
+  ranges: impl Iterator<Item = (u64, u64)>,
+  window: Option<&Handle>,
+) -> io::Result<Option<&'static str>> {
+  let before = read_samples(file, size)?;
+  let mut progress = Progress::new(window, format!("{} (discard)", printable(device)), size);
+  let result = discard(file, ranges, &mut |bytes| progress.advance(bytes));
+  progress.end(&result);
+  result?;
+
+  match compare_samples(&before, &read_samples(file, size)?) {
+    Retained::Nothing => Ok(None),
+    Retained::Part => Ok(Some(
+      "Part of the old data can still be read after the discard. Use --mode overwrite to \
+       replace it.",
+    )),
+    Retained::Everything => Err(io::Error::other(
+      "the device ignored the discard and the old data can still be read; use --mode overwrite",
+    )),
+  }
+}
+
+fn discard(
+  file: &File,
+  ranges: impl Iterator<Item = (u64, u64)>,
+  on_chunk: &mut dyn FnMut(u64) -> io::Result<()>,
+) -> io::Result<()> {
+  for (offset, len) in ranges {
+    let range = [offset, len];
+    // SAFETY: BLKDISCARD reads two u64 (offset, length) from the pointer, which `range` provides.
+    if unsafe { libc::ioctl(file.as_raw_fd(), BLKDISCARD, &range) } < 0 {
+      return Err(io::Error::last_os_error());
+    }
+    on_chunk(len)?;
+  }
+  file.sync_all()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Retained {
+  Nothing,
+  Part,
+  Everything,
+}
+
+/// Reads blocks spread over the device. The kernel drops the cached pages of a discarded range,
+/// so the reads after a discard come from the device.
+fn read_samples(file: &File, size: u64) -> io::Result<Vec<Vec<u8>>> {
+  let block = SAMPLE_SIZE as u64;
+  let step = (size / SAMPLES).next_multiple_of(block).max(block);
+  (0..size / block * block)
+    .step_by(step as usize)
+    .map(|offset| {
+      let mut sample = vec![0u8; SAMPLE_SIZE];
+      file.read_exact_at(&mut sample, offset).map(|()| sample)
+    })
+    .collect()
+}
+
+/// Blocks filled with one byte look the same as erased ones and say nothing.
+fn compare_samples(before: &[Vec<u8>], after: &[Vec<u8>]) -> Retained {
+  let has_data = |sample: &[u8]| sample.windows(2).any(|pair| pair[0] != pair[1]);
+  let (kept, erased): (Vec<_>, Vec<_>) = before
+    .iter()
+    .zip(after)
+    .filter(|(before, _)| has_data(before))
+    .partition(|(before, after)| before == after);
+  match (kept.is_empty(), erased.is_empty()) {
+    (true, _) => Retained::Nothing,
+    (false, true) => Retained::Everything,
+    (false, false) => Retained::Part,
   }
 }
 
@@ -329,6 +506,62 @@ mod tests {
         .contains("holds '/'")
     );
     assert_eq!(usage(&sysfs, "sda", &mounts, &[]), None);
+  }
+
+  #[test]
+  fn read_only_and_empty_devices_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let sysfs = fake::sysfs(dir.path());
+    let disk = dir.path().join("class/block/sdd");
+    fs::write(disk.join("size"), "2048\n").unwrap();
+    assert_eq!(unusable(&sysfs, "sdd"), None);
+    fs::write(disk.join("size"), "0\n").unwrap();
+    assert!(unusable(&sysfs, "sdd").unwrap().contains("empty"));
+    fs::write(disk.join("ro"), "1\n").unwrap();
+    assert!(unusable(&sysfs, "sdd").unwrap().contains("read-only"));
+  }
+
+  #[test]
+  fn discard_covers_the_device_with_cuts_aligned_to_the_disk() {
+    const MIB: u64 = 1024 * 1024;
+    let ranges = |start, size| discard_ranges(start, size).collect::<Vec<_>>();
+    assert_eq!(ranges(0, 512), [(0, 512)]);
+    assert_eq!(ranges(0, DISCARD_CHUNK), [(0, DISCARD_CHUNK)]);
+    let first = DISCARD_CHUNK - MIB;
+    assert_eq!(
+      ranges(MIB, DISCARD_CHUNK * 2),
+      [
+        (0, first),
+        (first, DISCARD_CHUNK),
+        (first + DISCARD_CHUNK, MIB)
+      ]
+    );
+  }
+
+  #[test]
+  fn samples_reveal_a_discard_that_was_ignored() {
+    let data = |seed: u8| (0..=255).map(|n: u8| n ^ seed).collect::<Vec<u8>>();
+    let blank = |byte| vec![byte; 256];
+    let before = [data(1), blank(0), data(2)];
+    assert_eq!(compare_samples(&before, &before), Retained::Everything);
+    assert_eq!(
+      compare_samples(&before, &[blank(0), blank(0), data(2)]),
+      Retained::Part
+    );
+    for erased in [0, 0xff] {
+      let after = [blank(erased), blank(erased), blank(erased)];
+      assert_eq!(compare_samples(&before, &after), Retained::Nothing);
+    }
+    assert_eq!(compare_samples(&[blank(0)], &[blank(0)]), Retained::Nothing);
+  }
+
+  #[test]
+  fn samples_stay_inside_the_device() {
+    let file = tempfile::tempfile().unwrap();
+    for (size, count) in [(512, 0), (4096, 1), (10_000, 2), (64 << 20, 256)] {
+      file.set_len(size).unwrap();
+      assert_eq!(read_samples(&file, size).unwrap().len(), count, "{size}");
+    }
   }
 
   #[test]

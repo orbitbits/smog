@@ -7,11 +7,12 @@ use std::path::Path;
 
 use nix::sys::statvfs::statvfs;
 
+use crate::gui::Handle;
 use crate::output::printable;
 use crate::report::Report;
 use crate::shred::engine::{PassData, overwrite_pass, prepare_buffer};
 use crate::shred::patterns::{OverwritePattern, sequence};
-use crate::shred::progress::ProgressLine;
+use crate::shred::progress::Progress;
 
 const CHUNK: usize = 1024 * 1024;
 const MIN_CHUNK: usize = 512;
@@ -49,7 +50,11 @@ fn open_unnamed(dir: &Path) -> io::Result<File> {
 
 /// Fills `dir` until the filesystem is full or `limit` bytes are written.
 /// Returns the files with their sizes, still open so the space stays allocated.
-fn fill(dir: &Path, limit: u64, on_chunk: &mut dyn FnMut(u64)) -> io::Result<Vec<(File, u64)>> {
+fn fill(
+  dir: &Path,
+  limit: u64,
+  on_chunk: &mut dyn FnMut(u64) -> io::Result<()>,
+) -> io::Result<Vec<(File, u64)>> {
   let mut files = Vec::new();
   let mut data = PassData::new(OverwritePattern::Random)?;
   let mut buffer = Vec::new();
@@ -73,7 +78,7 @@ fn fill(dir: &Path, limit: u64, on_chunk: &mut dyn FnMut(u64)) -> io::Result<Vec
         Ok(written) if written > 0 => {
           size += written as u64;
           total += written as u64;
-          on_chunk(written as u64);
+          on_chunk(written as u64)?;
         }
         Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
         // Largest file of this filesystem (4 GiB on FAT32): continue in another one.
@@ -99,11 +104,18 @@ fn is_full(err: &io::Error) -> bool {
   matches!(err.raw_os_error(), Some(libc::ENOSPC | libc::EDQUOT))
 }
 
-pub fn wipe(dir: &Path, passes: u32, dry_run: bool, report: &mut Report) {
-  wipe_up_to(dir, passes, dry_run, u64::MAX, report);
+pub fn wipe(dir: &Path, passes: u32, dry_run: bool, window: Option<&Handle>, report: &mut Report) {
+  wipe_up_to(dir, passes, dry_run, u64::MAX, window, report);
 }
 
-fn wipe_up_to(dir: &Path, passes: u32, dry_run: bool, limit: u64, report: &mut Report) {
+fn wipe_up_to(
+  dir: &Path,
+  passes: u32,
+  dry_run: bool,
+  limit: u64,
+  window: Option<&Handle>,
+  report: &mut Report,
+) {
   if !dir.is_dir() {
     return report.fail(dir, "not a directory");
   }
@@ -120,7 +132,11 @@ fn wipe_up_to(dir: &Path, passes: u32, dry_run: bool, limit: u64, report: &mut R
   }
   report.warn("The filesystem stays full until the end; other programs may fail to write.");
 
-  let mut progress = ProgressLine::new(printable(dir), free.saturating_mul(u64::from(passes)));
+  let mut progress = Progress::new(
+    window,
+    printable(dir),
+    free.saturating_mul(u64::from(passes)),
+  );
   let mut advance = |bytes| progress.advance(bytes);
   let result = fill(dir, limit, &mut advance).and_then(|files| {
     let mut buffer = Vec::new();
@@ -139,15 +155,10 @@ fn wipe_up_to(dir: &Path, passes: u32, dry_run: bool, limit: u64, report: &mut R
     Ok(files.iter().map(|(_, size)| size).sum())
   });
 
+  progress.end(&result);
   match result {
-    Ok(bytes) => {
-      progress.finish();
-      report.process(dir, bytes);
-    }
-    Err(err) => {
-      progress.abandon();
-      report.fail(dir, err);
-    }
+    Ok(bytes) => report.process(dir, bytes),
+    Err(err) => report.fail_io(dir, &err),
   }
 }
 
@@ -160,7 +171,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let limit = CHUNK as u64 * 2 + 100;
     let mut report = Report::default();
-    wipe_up_to(dir.path(), 2, false, limit, &mut report);
+    wipe_up_to(dir.path(), 2, false, limit, None, &mut report);
     assert!(report.success());
     assert_eq!(report.bytes(), limit);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -169,7 +180,7 @@ mod tests {
   #[test]
   fn missing_directory_is_a_failure() {
     let mut report = Report::default();
-    wipe_up_to(Path::new("/nonexistent"), 1, true, 0, &mut report);
+    wipe_up_to(Path::new("/nonexistent"), 1, true, 0, None, &mut report);
     assert!(!report.success());
   }
 }

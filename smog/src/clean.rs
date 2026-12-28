@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use indicatif::{ProgressBar, ProgressStyle};
 use nix::sys::statfs::{BTRFS_SUPER_MAGIC, FsType, statfs};
@@ -15,6 +15,7 @@ use rayon::prelude::*;
 use crate::config::SPACE;
 use crate::disk::{self, WipeOptions};
 use crate::file_utils::{remove_directories, sync_parents};
+use crate::gui::{Handle, Prompt};
 use crate::mounts::Mount;
 use crate::output::{printable, printable_name};
 use crate::report::{Report, human_size};
@@ -23,7 +24,6 @@ use crate::shred::{ShredError, ShredOptions, shred_file, work_size};
 use crate::sysfs::DeviceType;
 use crate::targets::{Collector, FileTarget, Targets};
 use crate::trash_utils::{SIZE_CACHE, TRASH_PARTS};
-use crate::zenity::{self, ProgressDialog};
 use crate::{print_safe, println_safe};
 
 pub const DEFAULT_FILE_PASSES: u32 = 3;
@@ -36,22 +36,30 @@ const COPY_ON_WRITE: [(FsType, &str); 4] = [
   (FsType(0xf2f5_2010), "f2fs"),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum UiMode {
-  Zenity,
+  Gui(Arc<Handle>),
   Indicatif,
   Standard,
 }
 
 impl UiMode {
-  pub fn from_env() -> Self {
+  /// Interface chosen by the environment; `None` asks for the window, which does not exist yet.
+  pub fn from_env() -> Option<Self> {
     let enabled = |name| std::env::var_os(name).is_some_and(|value| value == "1");
     if enabled("SMOG_USE_PROGRESSBAR") {
-      Self::Indicatif
-    } else if enabled("SMOG_USE_ZENITY") {
-      Self::Zenity
+      Some(Self::Indicatif)
+    } else if enabled("SMOG_USE_GUI") {
+      None
     } else {
-      Self::Standard
+      Some(Self::Standard)
+    }
+  }
+
+  pub fn window(&self) -> Option<&Handle> {
+    match self {
+      Self::Gui(handle) => Some(handle),
+      Self::Indicatif | Self::Standard => None,
     }
   }
 }
@@ -65,11 +73,21 @@ pub struct RunOptions {
 
 /// Asks for confirmation when `--confirm` was given.
 pub fn confirmed(options: &RunOptions, question: &str, report: &mut Report) -> bool {
+  if options.ui.window().is_some_and(Handle::canceled) {
+    report.cancel("Operation canceled by the user.");
+    return false;
+  }
   if !options.confirm || options.dry_run {
     return true;
   }
-  let accepted = match options.ui {
-    UiMode::Zenity => zenity::confirm(&format!("{question}\nThis action is irreversible.")),
+  let accepted = match &options.ui {
+    UiMode::Gui(window) => window.confirm(Prompt {
+      title: question.to_string(),
+      details: vec!["This action is irreversible.".to_string()],
+      warnings: report.warnings.clone(),
+      phrase: None,
+      accept: "Destroy",
+    }),
     UiMode::Indicatif | UiMode::Standard => {
       if !io::stdin().is_terminal() {
         report.cancel("Operation canceled: --confirm requires a terminal.");
@@ -90,9 +108,9 @@ pub fn confirmed(options: &RunOptions, question: &str, report: &mut Report) -> b
   accepted
 }
 
-pub fn wipe_devices(devices: &[PathBuf], options: &WipeOptions, report: &mut Report) {
+pub fn wipe_devices(devices: &[PathBuf], options: &WipeOptions, ui: &UiMode, report: &mut Report) {
   for device in devices {
-    if !disk::wipe_block_device(device, options, report) {
+    if !disk::wipe_block_device(device, options, ui.window(), report) {
       break;
     }
   }
@@ -234,7 +252,7 @@ fn thread_count() -> usize {
 fn shred_files(files: &[FileTarget], options: &RunOptions, report: &mut Report) {
   match files {
     [] => {}
-    [file] if options.ui == UiMode::Standard => shred_single(file, options, report),
+    [file] if matches!(options.ui, UiMode::Standard) => shred_single(file, options, report),
     _ => shred_batch(files, options, report),
   }
 }
@@ -243,7 +261,8 @@ fn shred_single(file: &FileTarget, options: &RunOptions, report: &mut Report) {
   let total = work_size(file.len, options.shred.passes);
   let mut progress = ProgressLine::new(printable_name(&file.path), total);
   let result = shred_file(file, &options.shred, &mut Vec::new(), &mut |bytes| {
-    progress.advance(bytes)
+    progress.advance(bytes);
+    Ok(())
   });
   match result {
     Ok(()) => {
@@ -265,55 +284,55 @@ fn shred_batch(files: &[FileTarget], options: &RunOptions, report: &mut Report) 
       return;
     }
   };
-  let ui = match BatchUi::new(options.ui, files.len()) {
-    Ok(ui) => ui,
-    Err(err) => {
-      report.cancel(&format!("Cannot open the progress window: {err}"));
-      return;
-    }
-  };
-
+  let ui = BatchUi::new(&options.ui, files.len());
+  let window = options.ui.window();
+  let total = files
+    .iter()
+    .map(|file| work_size(file.len, options.shred.passes))
+    .sum();
+  let done = AtomicU64::new(0);
   let canceled = AtomicBool::new(false);
   let state = Mutex::new((ui, report));
   pool.install(|| {
     files.par_iter().for_each_init(Vec::new, |buffer, file| {
-      if canceled.load(Ordering::Relaxed) {
+      if window.is_some_and(Handle::canceled) {
+        canceled.store(true, Ordering::Relaxed);
         return;
       }
-      let result = shred_file(file, &options.shred, buffer, &mut |_| {});
+      let result = shred_file(file, &options.shred, buffer, &mut |bytes| {
+        if let Some(window) = window {
+          let done = done.fetch_add(bytes, Ordering::Relaxed) + bytes;
+          window.progress(&printable(&file.path), done, total);
+        }
+        Ok(())
+      });
       let mut guard = state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
       let (ui, report) = &mut *guard;
-      if !ui.file_done(file, result, report) {
-        canceled.store(true, Ordering::Relaxed);
-      }
+      ui.file_done(file, result, report);
     });
   });
 
   let (ui, report) = state
     .into_inner()
     .unwrap_or_else(|poisoned| poisoned.into_inner());
-  ui.finish(report);
-  let handled = report.processed.len() + report.failed.len();
-  if canceled.load(Ordering::Relaxed) && handled < files.len() {
-    report.cancel("Progress window closed: the remaining files were not touched.");
+  ui.finish();
+  if canceled.load(Ordering::Relaxed) {
+    report.cancel("Window closed: the remaining files were not touched.");
   }
 }
 
 enum BatchUi {
   Lines,
   Bar(ProgressBar),
-  Zenity {
-    dialog: ProgressDialog,
-    done: usize,
-    total: usize,
-  },
+  /// The window follows the bytes written and lists the files at the end.
+  Window,
 }
 
 impl BatchUi {
-  fn new(mode: UiMode, total: usize) -> io::Result<Self> {
-    Ok(match mode {
+  fn new(mode: &UiMode, total: usize) -> Self {
+    match mode {
       UiMode::Standard => Self::Lines,
       UiMode::Indicatif => {
         let template =
@@ -323,21 +342,12 @@ impl BatchUi {
           .progress_chars("#>-");
         Self::Bar(ProgressBar::new(total as u64).with_style(style))
       }
-      UiMode::Zenity => Self::Zenity {
-        dialog: ProgressDialog::open()?,
-        done: 0,
-        total,
-      },
-    })
+      UiMode::Gui(_) => Self::Window,
+    }
   }
 
-  /// Records the result of a file. Returns `false` when the user canceled.
-  fn file_done(
-    &mut self,
-    file: &FileTarget,
-    result: Result<(), ShredError>,
-    report: &mut Report,
-  ) -> bool {
+  /// Records the result of a file.
+  fn file_done(&self, file: &FileTarget, result: Result<(), ShredError>, report: &mut Report) {
     let success = result.is_ok();
     let record = || match result {
       Ok(()) => report.process(&file.path, file.len),
@@ -349,39 +359,18 @@ impl BatchUi {
         if success {
           println_safe!("{}", completed_line(&printable_name(&file.path)));
         }
-        true
       }
       Self::Bar(bar) => {
         bar.suspend(record);
         bar.inc(1);
-        true
       }
-      Self::Zenity {
-        dialog,
-        done,
-        total,
-      } => {
-        record();
-        *done += 1;
-        let text = format!("[{done}/{total}] {}", printable(&file.path));
-        dialog.update(*done * 100 / *total, &text)
-      }
+      Self::Window => record(),
     }
   }
 
-  fn finish(self, report: &Report) {
-    match self {
-      Self::Lines => {}
-      Self::Bar(bar) => bar.finish(),
-      Self::Zenity { dialog, .. } => {
-        dialog.close();
-        let list: Vec<&str> = report
-          .processed
-          .iter()
-          .map(|item| item.path.as_str())
-          .collect();
-        zenity::show_list("Files that turned to ashes", &list.join("\n"));
-      }
+  fn finish(self) {
+    if let Self::Bar(bar) = self {
+      bar.finish();
     }
   }
 }

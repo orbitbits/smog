@@ -1,9 +1,12 @@
-//! Terminal progress line for a file or device.
+//! Progress of a file, device or filesystem, in the terminal or in the window.
 
+use std::io;
 use std::time::{Duration, Instant};
 
 use crate::config::{APP_NAME, SPACE};
+use crate::gui::Handle;
 use crate::output::{messages_are_on_terminal, orange};
+use crate::shred::engine::stopped;
 use crate::{print_safe, println_safe};
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -50,6 +53,64 @@ impl ProgressLine {
   pub fn abandon(self) {
     if self.last_draw.is_some() {
       println_safe!("");
+    }
+  }
+}
+
+/// Progress of a long operation, which the user can stop by closing the window.
+pub enum Progress<'a> {
+  Line(ProgressLine),
+  Window {
+    handle: &'a Handle,
+    label: String,
+    total: u64,
+    done: u64,
+  },
+}
+
+impl<'a> Progress<'a> {
+  pub fn new(window: Option<&'a Handle>, label: String, total: u64) -> Self {
+    match window {
+      None => Self::Line(ProgressLine::new(label, total)),
+      Some(handle) => {
+        handle.progress(&label, 0, total);
+        Self::Window {
+          handle,
+          label,
+          total,
+          done: 0,
+        }
+      }
+    }
+  }
+
+  /// Fails when the user closed the window.
+  pub fn advance(&mut self, bytes: u64) -> io::Result<()> {
+    match self {
+      Self::Line(line) => line.advance(bytes),
+      Self::Window {
+        handle,
+        label,
+        total,
+        done,
+      } => {
+        *done += bytes;
+        handle.progress(label, *done, *total);
+        if handle.canceled() {
+          return Err(stopped());
+        }
+      }
+    }
+    Ok(())
+  }
+
+  /// Ends the progress of an operation that returned `result`.
+  pub fn end<T>(self, result: &io::Result<T>) {
+    if let Self::Line(line) = self {
+      match result {
+        Ok(_) => line.finish(),
+        Err(_) => line.abandon(),
+      }
     }
   }
 }

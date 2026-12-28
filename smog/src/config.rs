@@ -19,6 +19,9 @@ pub const APP_AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
 /// Project repository
 pub const APP_REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
+/// Product page
+pub const APP_PAGE: &str = "https://orbitbits.com/smog";
+
 /// Copyright year
 pub const COPYRIGHT_YEAR: &str = env!("COPYRIGHT_YEAR");
 
@@ -45,11 +48,9 @@ pub fn credits_string() -> String {
      Git Information:\n\
      Commit: {}\n\
      Date: {}\n\n\
-     UI dependencies:\n\
-     > zenity (optional)\n\n\
     {sep}\n\
      Copyright © {} {}\n\
-     Project page: {}\n\
+     Page: {}\n\
     {sep}",
     APP_NAME,
     APP_VERSION,
@@ -60,6 +61,18 @@ pub fn credits_string() -> String {
     GIT_DATE,
     COPYRIGHT_YEAR,
     PROJECT_MAINTAINER,
-    APP_REPOSITORY
+    APP_PAGE
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn credits_point_to_the_current_pages() {
+    let credits = credits_string();
+    assert!(credits.contains("\nPage: https://orbitbits.com/smog\n"));
+    assert!(credits.contains("<https://williamcanin.orbitbits.com>"));
+  }
 }

@@ -76,10 +76,6 @@ pub fn red(text: impl Display) -> String {
   paint(text, AnsiColors::Red)
 }
 
-pub fn cyan(text: impl Display) -> String {
-  paint(text, AnsiColors::Cyan)
-}
-
 pub fn orange(text: impl Display) -> String {
   if colors_enabled() {
     text.truecolor(255, 140, 0).to_string()
