@@ -57,7 +57,13 @@ The objective is not file removal, but data neutralization through entropy‑dri
 
 ## Requirements
 
-`smog` uses `zenity` for window display, so `zenity` is optional and only required when using `SMOG_USE_ZENITY=1`.
+`smog` needs no external program. Its window (`SMOG_USE_GUI=1`) is built in, and it needs a Wayland or X11 session. These client libraries must be available at run time:
+
+- `libxkbcommon` (both sessions)
+- `wayland-client` (Wayland)
+- `libX11`, `libX11-xcb`, `libXcursor`, `libXi` and `libxkbcommon-x11` (X11)
+
+The terminal mode does not need them.
 
 ## Install
 
@@ -92,11 +98,10 @@ smog [OPTIONS] --free-space <DIR>
 - `--verify`: read the last pass back and compare it before removing the file
 - `--force`: also destroy read-only files, adding owner read and write permission first
 - `--keep`: overwrite the content but keep the files, with the same size (long form only). Cannot be combined with `--trash` or `--free-space`
-- `--mode <MODE>`: block device mode (`overwrite` or `discard`, default is `auto`). Only applies to block devices
+- `--mode <MODE>`: block device mode (`overwrite` or `discard`). Only applies to block devices. Without it, an SSD that supports discard is discarded and any other device is overwritten (see [Block Device Wipe](#block-device-wipe))
 - `--json`: write a JSON report to stdout and send messages to stderr
 - `-k, --kill`: close the terminal after everything succeeds (terminal only)
 - `--completions <SHELL>`: print a shell completion script (for example `bash`, `zsh` or `fish`)
-- `--man`: print the man page
 - `-c, --credits`: show credits
 - `-V, --version`: display the version
 
@@ -151,13 +156,21 @@ smog --json file.txt > report.json
 # Print a shell completion script
 smog --completions bash > smog.bash
 
-# Wipe block device (root only, mode auto) [EXPERIMENTAL]
+# Wipe block device (root only, mode chosen by the device type)
 sudo smog /dev/sdX
 
-# Force device wipe mode [EXPERIMENTAL]
+# Force device wipe mode
 sudo smog /dev/sdX --mode overwrite
 sudo smog /dev/sdX --mode discard
+
+# Wipe block device with the window (see Environment Variables)
+# Wayland:
+sudo SMOG_USE_GUI=1 XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" WAYLAND_DISPLAY="$WAYLAND_DISPLAY" smog /dev/sdX
+# X11:
+sudo SMOG_USE_GUI=1 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" smog /dev/sdX
 ```
+
+`sudo` removes the variables of your session, so the window examples pass the ones it needs. Whether root can open the window depends on your `sudo` policy and on the session.
 
 ### Limits
 
@@ -170,25 +183,34 @@ sudo smog /dev/sdX --mode discard
 - **`--verify`** reads back only the last pass, after asking the kernel to drop the cached pages of the file.
 - **Devices** in `discard` mode depend on the drive: the drive decides if and when the data is erased.
 
-### Disk Wiper Safety Model [EXPERIMENTAL]
+### Block Device Wipe
 
 When the target is a block device, `smog` runs in disk-wipe mode with strict safeguards:
 
-- Requires root privileges for device wipe operations. Dry runs do not need root.
+- Requires root privileges to wipe. Dry runs do not need root.
 - Refuses devices that are in use:
   - mounted devices
   - active swap devices
   - devices below an in-use layer such as LUKS, LVM or RAID (for example, the disk under an encrypted `/home`)
   - devices on the disk that holds `/`
+- Refuses devices that are read-only or empty (no medium or no capacity).
 - Opens the device exclusively, so the kernel refuses it if another driver holds it, and it cannot be mounted during the wipe.
-- Uses `auto` mode internally when `--mode` is not specified:
-  - `overwrite` for HDDs, and for SSDs when `-n` or `--verify` is given
-  - `discard` for SSDs that support it, when neither `-n` nor `--verify` is given
-- Defaults to `1` pass in overwrite mode. `-n` and `--verify` only apply to overwrite mode.
-- Requires explicit destructive confirmation in a terminal:
+- Detects the device type (HDD or SSD) and picks the mode when `--mode` is not given:
+  - `discard` for an SSD that supports discard, unless `-n` or `--verify` is given
+  - `overwrite` for any other device
+- Defaults to `1` pass in overwrite mode. `-n` and `--verify` only apply to overwrite mode, so they cannot be combined with `--mode discard`.
+- Shows the device, its type, model, size, partitions and the selected mode before asking.
+- Asks for a typed phrase before wiping. `--confirm` is not needed:
   - `Type "WIPE /dev/sdX" to continue`
-- Prints technical warnings for discard behavior and SSD spare blocks:
+  - With `SMOG_USE_GUI=1`, the phrase is typed in the window.
+- Prints a warning for discard, because support may vary depending on the device:
+  - `Warning: discard support may vary depending on device.`
   - `Discard tells the drive that the data is unused; the drive decides if and when it is erased.`
+- After a discard, `smog` reads samples of the device again and compares them with the data it read before:
+  - If the old data is still there, the wipe fails and suggests `--mode overwrite`.
+  - If only part of the old data remains, `smog` prints a warning.
+  - This is a sample check, not a proof of physical erasure.
+- When overwriting an SSD, prints a warning that its spare blocks cannot be reached by overwriting.
 
 ### Exit Status and Safety Checks
 
@@ -202,12 +224,19 @@ When the target is a block device, `smog` runs in disk-wipe mode with strict saf
 
 `smog` supports the following environment variables to control its user interface and processing:
 
-- `SMOG_USE_ZENITY=1`: Use Zenity dialogs for confirmation and progress (GUI mode)
+- `SMOG_USE_GUI=1`: Use a built-in window for confirmation, progress and result (GUI mode). It needs a Wayland or X11 session. Without one, `smog` prints an error, exits with status `1` and does not touch anything
 - `SMOG_USE_PROGRESSBAR=1`: Use only one terminal progress bar from `indicatif`, based on the total number of files
 - `SMOG_THREADS=N`: Number of files processed at the same time (default: the number of CPUs)
 - `NO_COLOR=1`: Disable colors
 
-If `SMOG_USE_PROGRESSBAR=1` is set, it takes precedence over `SMOG_USE_ZENITY=1`.
+If `SMOG_USE_PROGRESSBAR=1` is set, it takes precedence over `SMOG_USE_GUI=1`.
+
+In the window:
+
+- Closing it at the question cancels the operation.
+- Closing it while files are processed stops before the next file.
+- Closing it during a device or free space wipe stops it midway. The report says it is incomplete.
+- The result stays open until you close it.
 Without `SMOG_USE_PROGRESSBAR=1`, the default terminal progress remains:
 
 ```text
@@ -217,7 +246,7 @@ smog: file.txt ▓▓▓▓▓▓▓▓▓▓  100%
 ### Example Usage
 
 ```sh
-SMOG_USE_ZENITY=1 smog ~/my_folder
+SMOG_USE_GUI=1 smog ~/my_folder
 SMOG_USE_PROGRESSBAR=1 smog ~/my_folder
 SMOG_THREADS=2 NO_COLOR=1 smog ~/my_folder
 ```

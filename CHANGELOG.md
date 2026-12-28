@@ -16,8 +16,12 @@ All notable milestones of this project will be documented in this file.
 - `--trash` cannot be combined with targets.
 - `--mode` only applies to block devices.
 - `--kill` closes the terminal only when everything succeeds.
+- `SMOG_USE_ZENITY=1` is replaced by `SMOG_USE_GUI=1`. Zenity is no longer used or required.
 
 ### Features
+
+- `SMOG_USE_GUI=1` shows a built-in window for confirmation, progress and result. No external program is needed.
+- Block device wipe is no longer experimental. It shows the device type, model, size, partitions and selected mode before asking to type `WIPE /dev/sdX`, refuses read-only and empty devices, and checks samples after a discard.
 
 - `--dry-run` shows what would be destroyed without changing anything.
 - `--verify` reads the last pass back, after asking the kernel to drop the cached pages of the file, before removing it.
@@ -26,7 +30,6 @@ All notable milestones of this project will be documented in this file.
 - `--free-space <DIR>` overwrites the free space of the filesystem that contains `DIR`.
 - `--json` writes a JSON report to stdout and sends messages to stderr.
 - `--completions <SHELL>` prints a shell completion script.
-- `--man` prints the man page.
 - `SMOG_THREADS` sets the number of files processed at the same time.
 - `NO_COLOR` disables colors.
 - The installer checks the SHA256 of the downloaded binary against the published `SHA256SUMS`.
@@ -40,7 +43,7 @@ All notable milestones of this project will be documented in this file.
 - Trash entries were processed twice, and `info/*.trashinfo` files and the trash of mounted volumes were left behind.
 - Paths that are not valid UTF-8 no longer break the output; glob patterns must be valid UTF-8.
 - A panic when the output was closed has been fixed.
-- Canceling the Zenity progress window stops before the next file.
+- Closing the progress window stops before the next file.
 
 ### Performance
 

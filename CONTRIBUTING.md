@@ -10,7 +10,7 @@ This document serves as a guide for developers to set up their environment and f
 
 ## Required System Dependencies
 
-- **`zenity`**: Optional. Needed only if you want to test `SMOG_USE_ZENITY=1`.
+- **A Wayland or X11 session**: Optional. Needed only if you want to test `SMOG_USE_GUI=1`. The window is built in (Iced) and needs the client libraries listed in the README, such as `libxkbcommon`. No external program is required.
 
 ## Required Development Tools
 
