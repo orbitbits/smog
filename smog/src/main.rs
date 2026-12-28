@@ -1,130 +1,206 @@
 mod clean;
+mod cli;
 mod config;
 mod disk;
 mod file_utils;
+mod free_space;
 mod icons;
 mod macros;
+mod mounts;
 mod output;
-pub mod shred;
+mod report;
+mod shred;
 mod sys_checks;
+mod sysfs;
+mod targets;
 mod trash_utils;
+mod zenity;
 
-use crate::clean::{clean_paths, clean_trash};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::error::ErrorKind;
+use clap::{CommandFactory, Parser};
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::{getppid, getuid};
+
+use crate::clean::{
+  DEFAULT_FILE_PASSES, RunOptions, UiMode, confirmed, destroy, empty_trash, wipe_devices,
+};
+use crate::cli::Cli;
 use crate::config::{APP_NAME, SPACE, credits_string};
-use crate::disk::WipeMode;
-use crate::output::println_safe;
-use crate::sys_checks::{ignore_superuser, verify_dependencies, verify_os};
-use clap::{ArgAction, Parser, ValueEnum};
+use crate::disk::WipeOptions;
+use crate::mounts::read_mounts;
+use crate::report::Report;
+use crate::shred::ShredOptions;
+use crate::targets::Collector;
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum CliDiskMode {
-  Overwrite,
-  Discard,
+const USAGE_ERROR: u8 = 2;
+
+fn main() -> ExitCode {
+  let cli = Cli::parse();
+
+  if cli.credits {
+    println_safe!("{}", credits_string());
+    return ExitCode::SUCCESS;
+  }
+  if cli.man || cli.completions.is_some() {
+    return print_generated(&cli);
+  }
+  if cli.json {
+    output::send_messages_to_stderr();
+  }
+
+  let ui = UiMode::from_env();
+  if ui == UiMode::Zenity && !sys_checks::binary_in_path("zenity") {
+    eprintln_safe!("The following dependencies are missing: zenity");
+    return ExitCode::FAILURE;
+  }
+
+  println_safe!("{SPACE}{APP_NAME} — Secure Data Erasure");
+  let report = match run(&cli, ui) {
+    Ok(report) => report,
+    Err(message) => {
+      eprintln_safe!("Error: {message}");
+      return ExitCode::FAILURE;
+    }
+  };
+
+  if cli.json {
+    let written = serde_json::to_writer_pretty(io::stdout().lock(), &report)
+      .map_err(io::Error::from)
+      .and_then(|()| writeln!(io::stdout()));
+    if let Err(err) = written {
+      eprintln_safe!("Error: cannot write the report: {err}");
+      return ExitCode::FAILURE;
+    }
+  }
+  if !report.success() {
+    return ExitCode::FAILURE;
+  }
+  if cli.kill
+    && let Err(err) = kill(getppid(), Signal::SIGHUP)
+  {
+    eprintln_safe!("Error: cannot close the terminal: {err}");
+    return ExitCode::FAILURE;
+  }
+  ExitCode::SUCCESS
 }
 
-impl From<CliDiskMode> for WipeMode {
-  fn from(value: CliDiskMode) -> Self {
-    match value {
-      CliDiskMode::Overwrite => Self::Overwrite,
-      CliDiskMode::Discard => Self::Discard,
+/// Prints the man page or a completion script.
+fn print_generated(cli: &Cli) -> ExitCode {
+  let mut command = Cli::command();
+  let mut content = Vec::new();
+  let rendered = match cli.completions {
+    Some(shell) => {
+      clap_complete::generate(shell, &mut command, APP_NAME, &mut content);
+      Ok(())
+    }
+    None => clap_mangen::Man::new(command).render(&mut content),
+  };
+  match rendered.and_then(|()| io::stdout().write_all(&content)) {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(err) => {
+      eprintln_safe!("Error: {err}");
+      ExitCode::FAILURE
     }
   }
 }
 
-#[derive(Parser)]
-#[command(
-  name = config::APP_NAME,
-  version = config::APP_VERSION,
-  author = config::APP_AUTHOR,
-  about = config::APP_DESCRIPTION,
-  after_help = "\
-EXAMPLES:
-    $ smog --trash              Empty the trash without confirmation
-    $ smog --trash --confirm    Empty the trash with confirmation prompt
-    $ smog file.txt             Remove file.txt without confirmation
-    $ smog my_folder --confirm  Remove folder with confirmation prompt
-    $ smog '*.txt'              Remove all .txt files in the current directory
-    $ smog 'my/folder/*.txt'    Remove all .txt files from my/folder
-    # smog /dev/sdX             Securely wipe a block device (root only) [EXPERIMENTAL]
-    # smog /dev/sdX --mode discard
-
-ENVIRONMENT VARIABLES:
-    SMOG_USE_ZENITY=1         Always use Zenity dialogs for confirmation and progress (GUI mode)
-    SMOG_USE_PROGRESSBAR=1    Force one indicatif progress bar for the total number of files
-\nNote: These variables are optional and can be set for a better user experience."
-)]
-struct Cli {
-  #[arg(help = "file/folder path or glob pattern(s) to remove securely", num_args = 1..)]
-  targets: Vec<String>,
-
-  #[arg(long = "trash", action = ArgAction::SetTrue, help = "empty the trash securely")]
-  trash: bool,
-
-  #[arg(long = "confirm", action = ArgAction::SetTrue, help = "ask for confirmation before removing")]
-  confirm: bool,
-
-  #[arg(
-    short = 'n',
-    long = "iterations",
-    help = "number of overwrite iterations (default: 3 for files, 1 for block devices)"
-  )]
-  iterations: Option<String>,
-
-  #[arg(
-    long = "mode",
-    value_enum,
-    help = "block device wipe mode: overwrite or discard (default: auto)"
-  )]
-  mode: Option<CliDiskMode>,
-
-  #[arg(short = 'k', long = "kill", action = ArgAction::SetTrue, help = "safely remove and close the terminal (terminal only)")]
-  kill: bool,
-
-  #[arg(short = 'c', long = "credits", action = ArgAction::SetTrue, help = "show credits")]
-  credits: bool,
+fn usage_error(message: &str) -> ! {
+  let _ = Cli::command()
+    .error(ErrorKind::ArgumentConflict, message)
+    .print();
+  std::process::exit(i32::from(USAGE_ERROR))
 }
 
-fn main() {
-  verify_os(&format!(
-    "{} is only compatible with \"posix\" systems.",
-    APP_NAME
-  ));
-
-  if std::env::var("SMOG_USE_ZENITY")
-    .ok()
-    .is_some_and(|value| value == "1")
-  {
-    verify_dependencies("The following dependencies are missing: ", &["zenity"]);
-  }
-
-  let cli = Cli::parse();
-
-  if cli.credits {
-    println_safe!("{}", &credits_string());
-    return;
-  }
-
-  println_safe!("{SPACE}{} — {}", APP_NAME, "Secure Data Erasure");
-  if cli.trash {
-    ignore_superuser(&format!(
-      "{} cannot empty trash as superuser (root). Aborted!",
-      APP_NAME
+fn refuse_superuser() -> Result<(), String> {
+  if sys_checks::is_superuser() {
+    return Err(format!(
+      "{APP_NAME} only runs as root to wipe block devices. Aborted!"
     ));
-    clean_trash(
-      cli.iterations.as_deref().unwrap_or("3"),
-      cli.kill,
-      cli.confirm,
-    );
-  } else if !cli.targets.is_empty() {
-    clean_paths(
-      &cli.targets,
-      cli.iterations.as_deref(),
-      cli.mode.map(Into::into),
-      cli.kill,
-      cli.confirm,
-    );
-  } else {
-    eprintln_safe!("Error: Provide at least one file/folder path (or glob) or use --trash");
-    std::process::exit(1);
   }
+  Ok(())
+}
+
+fn run(cli: &Cli, ui: UiMode) -> Result<Report, String> {
+  let mut report = Report {
+    dry_run: cli.dry_run,
+    ..Report::default()
+  };
+  let options = RunOptions {
+    shred: ShredOptions {
+      passes: cli.iterations.unwrap_or(DEFAULT_FILE_PASSES),
+      verify: cli.verify,
+      force: cli.force,
+      keep: cli.keep,
+    },
+    ui,
+    confirm: cli.confirm,
+    dry_run: cli.dry_run,
+  };
+
+  if let Some(dir) = &cli.free_space {
+    refuse_superuser()?;
+    if confirmed(&options, "Overwrite all free space?", &mut report) {
+      free_space::wipe(dir, cli.iterations.unwrap_or(1), cli.dry_run, &mut report);
+      let size = report::human_size(report.bytes());
+      let done = if cli.dry_run {
+        "Dry run: free space to overwrite"
+      } else {
+        "Overwritten"
+      };
+      report.summarize(&format!("{done}: {size}."));
+    }
+    return Ok(report);
+  }
+
+  let mounts = read_mounts().map_err(|err| format!("cannot read the mount table: {err}"))?;
+  if cli.trash {
+    refuse_superuser()?;
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let data_home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    let uid = getuid().as_raw();
+    let dirs = trash_utils::trash_dirs(home.as_deref(), data_home.as_deref(), &mounts, uid);
+    empty_trash(&dirs, &mounts, &options, &mut report);
+    return Ok(report);
+  }
+
+  println_safe!("{SPACE}Scanning file(s)...");
+  let mut collector = Collector::new(&mounts, sys_checks::home_dirs(), &mut report);
+  for input in &cli.targets {
+    collector.add_input(input);
+  }
+  let targets = collector.finish();
+
+  if targets.devices.is_empty() {
+    if cli.mode.is_some() {
+      usage_error("--mode only applies to block devices");
+    }
+    refuse_superuser()?;
+    if !targets.is_empty() {
+      destroy(&targets, &options, &mut report);
+    }
+    return Ok(report);
+  }
+
+  if !(targets.files.is_empty() && targets.links.is_empty() && targets.directories.is_empty()) {
+    usage_error("block devices cannot be combined with files or folders");
+  }
+  if cli.keep || cli.force {
+    usage_error("--keep and --force do not apply to block devices");
+  }
+  let discard = matches!(cli.mode, Some(cli::CliDiskMode::Discard));
+  if discard && (cli.verify || cli.iterations.is_some()) {
+    usage_error("--verify and --iterations require --mode overwrite");
+  }
+  let wipe_options = WipeOptions {
+    mode: cli.mode.map(Into::into),
+    passes: cli.iterations,
+    verify: cli.verify,
+    dry_run: cli.dry_run,
+  };
+  wipe_devices(&targets.devices, &wipe_options, &mut report);
+  Ok(report)
 }

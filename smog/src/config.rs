@@ -31,9 +31,6 @@ pub const GIT_COMMIT: &str = env!("GIT_COMMIT");
 /// Git commit date
 pub const GIT_DATE: &str = env!("GIT_DATE");
 
-/// Build profile (debug/release)
-pub const BUILD_PROFILE: &str = env!("BUILD_PROFILE");
-
 /// Get full credits string
 pub fn credits_string() -> String {
   let sep: String = "-".repeat(50);
@@ -65,10 +62,4 @@ pub fn credits_string() -> String {
     PROJECT_MAINTAINER,
     APP_REPOSITORY
   )
-}
-
-/// Get version string (for potential future use)
-#[allow(dead_code)]
-pub fn version_string() -> String {
-  format!("{} v{} (build: {})", APP_NAME, APP_VERSION, BUILD_PROFILE)
 }

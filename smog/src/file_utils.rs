@@ -1,76 +1,35 @@
-use std::fs;
-use std::path::Path;
+//! Directory operations after the files were destroyed.
 
-// File utilities for secure file destruction
-// Uses the modularized shred module for all file deletion operations
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
 
-/// Wrapper for shred_file using the new modularized shred system
-/// The iterations parameter is ignored since we use the Gutmann 4-pass pattern
-#[allow(dead_code)]
-pub fn shred_file(filepath: &str, _iterations: &str) -> bool {
-  use crate::config::APP_NAME;
-  crate::shred::shred_file(filepath, APP_NAME)
-}
+use crate::report::Report;
 
-/// Delete empty directories recursively from bottom-up
-///
-/// # Arguments
-/// * `directory` - Path to directory to clean
-/// * `keep_root` - Whether the root directory itself should be preserved
-///
-/// # Returns
-/// `true` if successful, `false` otherwise
-pub fn delete_folders_empty(directory: &Path, keep_root: bool) -> bool {
-  if !directory.exists() {
-    return true;
-  }
-
-  // Collect directories in bottom-up order
-  let mut dirs_to_delete = Vec::new();
-  collect_dirs_bottom_up(directory, &mut dirs_to_delete);
-
-  let mut result = true;
-
-  // Process each directory for deletion
-  for dir in dirs_to_delete {
-    if keep_root && dir == directory {
-      continue;
-    }
-
-    if fs::remove_dir(&dir).is_err() {
-      result = false;
+/// Persists the removal of the given entries, with one sync per directory.
+pub fn sync_parents<'a>(paths: impl Iterator<Item = &'a Path>, report: &mut Report) {
+  let parents: BTreeSet<&Path> = paths.filter_map(Path::parent).collect();
+  for parent in parents {
+    let parent = if parent.as_os_str().is_empty() {
+      Path::new(".")
+    } else {
+      parent
+    };
+    if let Err(err) = File::open(parent).and_then(|dir| dir.sync_all()) {
+      report.fail(parent, format!("cannot sync the directory: {err}"));
     }
   }
-
-  result
 }
 
-/// Recursively collect directories in bottom-up order
-/// This includes dotfiles and hidden directories
-fn collect_dirs_bottom_up(dir: &Path, result: &mut Vec<std::path::PathBuf>) {
-  if let Ok(entries) = fs::read_dir(dir) {
-    let mut subdirs = Vec::new();
-    for entry in entries.flatten() {
-      let path = entry.path();
-      if path.is_dir() {
-        subdirs.push(path);
-      }
+/// Removes directories in the given order (children first).
+pub fn remove_directories(directories: &[PathBuf], report: &mut Report) {
+  for dir in directories {
+    match fs::remove_dir(dir) {
+      Ok(()) => report.directories_removed += 1,
+      // Something inside already failed and was reported; its parents cannot be removed either.
+      Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty && !report.success() => {}
+      Err(err) => report.fail(dir, format!("cannot remove the directory: {err}")),
     }
-    // Recurse into subdirectories first (bottom-up)
-    for subdir in subdirs {
-      collect_dirs_bottom_up(&subdir, result);
-    }
-  }
-  // Add this directory (after all subdirectories)
-  result.push(dir.to_path_buf());
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn test_delete_folders_empty_returns_true() {
-    assert!(delete_folders_empty(Path::new("/nonexistent/path"), false));
   }
 }

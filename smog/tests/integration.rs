@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::process::Command;
 
@@ -125,4 +127,31 @@ fn test_default_progressbar_output() {
   assert!(stdout.contains("smog:"));
   assert!(stdout.contains("100%"));
   assert!(stdout.contains("▓"));
+}
+
+#[test]
+fn keep_overwrites_and_verifies_without_removing() {
+  let dir = tempdir().unwrap();
+  let file = dir.path().join("file");
+  let content = vec![b'x'; 10_000];
+  fs::write(&file, &content).unwrap();
+  assert_eq!(
+    common::code(dir.path(), &["file", "--keep", "--verify"]),
+    Some(0)
+  );
+  let after = fs::read(&file).unwrap();
+  assert_eq!(after.len(), content.len());
+  assert_ne!(after, content);
+}
+
+#[test]
+fn generates_man_page_and_completions() {
+  let dir = tempdir().unwrap();
+  let man = common::run(dir.path(), &["--man"]);
+  assert!(String::from_utf8_lossy(&man.stdout).contains(".TH smog"));
+  for shell in ["bash", "zsh", "fish"] {
+    let script = common::run(dir.path(), &["--completions", shell]);
+    assert!(script.status.success());
+    assert!(String::from_utf8_lossy(&script.stdout).contains("free-space"));
+  }
 }

@@ -1,140 +1,240 @@
-//! Secure file overwrite engine.
-//!
-//! Implements:
-//! - Multiple passes with Gutmann patterns
-//! - fsync() after each pass
-//! - File truncation before deletion
-//! - Secure progressive renaming
+//! Overwrite passes, verification and removal with an obfuscated name.
 
-use getrandom::fill as getrandom_fill;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 
+use getrandom::fill as getrandom_fill;
+use nix::errno::Errno;
+use nix::fcntl::{AT_FDCWD, PosixFadviseAdvice, RenameFlags, posix_fadvise, renameat2};
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+
 use super::patterns::OverwritePattern;
 
-/// I/O buffer size (1 MB)
 const BLOCK_SIZE: usize = 1024 * 1024;
 
-/// Overwrites a file with a specific pattern using positional writes.
+/// Dirty data is flushed at this interval, so progress follows the disk and not the page cache.
+const FLUSH_INTERVAL: u64 = 256 * BLOCK_SIZE as u64;
+
+const RENAME_ATTEMPTS: usize = 16;
+
+fn random_error(err: getrandom::Error) -> io::Error {
+  io::Error::other(format!("failed to generate random bytes: {err}"))
+}
+
+/// Data source of one pass.
+pub enum PassData {
+  Random { seed: [u8; 32], rng: Box<StdRng> },
+  Byte(u8),
+}
+
+impl PassData {
+  pub fn new(pattern: OverwritePattern) -> io::Result<Self> {
+    Ok(match pattern {
+      OverwritePattern::Byte(byte) => Self::Byte(byte),
+      OverwritePattern::Random => {
+        let mut seed = [0u8; 32];
+        getrandom_fill(&mut seed).map_err(random_error)?;
+        Self::random(seed)
+      }
+    })
+  }
+
+  fn random(seed: [u8; 32]) -> Self {
+    Self::Random {
+      seed,
+      rng: Box::new(StdRng::from_seed(seed)),
+    }
+  }
+
+  /// The same data from the beginning, to verify what the pass wrote.
+  pub fn replay(&self) -> Self {
+    match self {
+      Self::Random { seed, .. } => Self::random(*seed),
+      Self::Byte(byte) => Self::Byte(*byte),
+    }
+  }
+
+  pub fn fill(&mut self, buffer: &mut [u8]) {
+    match self {
+      Self::Random { rng, .. } => rng.fill_bytes(buffer),
+      Self::Byte(byte) => buffer.fill(*byte),
+    }
+  }
+}
+
+/// Sizes the reusable buffer for `size` bytes of data, up to one block.
+pub fn prepare_buffer(buffer: &mut Vec<u8>, size: u64) {
+  let wanted = usize::try_from(size).unwrap_or(BLOCK_SIZE).min(BLOCK_SIZE);
+  if buffer.len() < wanted {
+    buffer.resize(wanted, 0);
+  }
+}
+
+/// Splits `size` bytes into (offset, length) chunks of at most `block` bytes.
+fn chunks(size: u64, block: usize) -> impl Iterator<Item = (u64, usize)> {
+  (0..size)
+    .step_by(block.max(1))
+    .map(move |offset| (offset, (size - offset).min(block as u64) as usize))
+}
+
+/// Overwrites `size` bytes from the start of the file and waits for them to reach the device.
 pub fn overwrite_pass(
   file: &File,
   size: u64,
-  pattern: OverwritePattern,
-  mut on_chunk_written: impl FnMut(u64),
+  data: &mut PassData,
+  buffer: &mut Vec<u8>,
+  on_chunk: &mut dyn FnMut(u64),
 ) -> io::Result<()> {
-  let mut buffer = vec![0u8; BLOCK_SIZE];
-  let mut offset = 0u64;
+  prepare_buffer(buffer, size);
+  if matches!(data, PassData::Byte(_)) {
+    data.fill(buffer);
+  }
 
-  while offset < size {
-    let chunk = std::cmp::min((size - offset) as usize, BLOCK_SIZE);
-    let slice = &mut buffer[..chunk];
-
-    match pattern.byte_value() {
-      Some(byte) => slice.fill(byte),
-      None => {
-        getrandom_fill(slice)
-          .map_err(|err| io::Error::other(format!("Failed to generate random bytes: {err}")))?;
-      }
+  for (offset, len) in chunks(size, buffer.len()) {
+    let slice = &mut buffer[..len];
+    if matches!(data, PassData::Random { .. }) {
+      data.fill(slice);
     }
-
     file.write_all_at(slice, offset)?;
-    offset += chunk as u64;
-    on_chunk_written(chunk as u64);
-  }
 
-  file.sync_all()?;
-  Ok(())
-}
-
-/// Truncates a file to zero size.
-pub fn truncate_file(file: &File) -> io::Result<()> {
-  file.set_len(0)?;
-  file.sync_all()?;
-  Ok(())
-}
-
-/// Progressively renames file with random names, then securely removes it.
-pub fn secure_remove(path: &Path) -> io::Result<()> {
-  if !path.exists() {
-    return Ok(());
-  }
-
-  let parent = path.parent().unwrap_or(Path::new("."));
-  let original_name_len = path
-    .file_name()
-    .and_then(|n| n.to_str())
-    .map(|s| s.len())
-    .unwrap_or(1);
-
-  let mut current = path.to_path_buf();
-
-  for len in (1..=original_name_len).rev() {
-    let new_name = generate_random_name(len);
-    let new_path = parent.join(&new_name);
-
-    if std::fs::rename(&current, &new_path).is_err() {
-      return std::fs::remove_file(&current);
+    let end = offset + len as u64;
+    if end.is_multiple_of(FLUSH_INTERVAL) {
+      file.sync_data()?;
     }
-
-    #[cfg(unix)]
-    {
-      let _ = File::open(parent).and_then(|f| f.sync_all());
-    }
-
-    current = new_path;
+    on_chunk(len as u64);
   }
 
-  std::fs::remove_file(&current)?;
-
-  #[cfg(unix)]
-  {
-    let _ = File::open(parent).and_then(|f| f.sync_all());
-  }
-
-  Ok(())
+  file.sync_data()
 }
 
-fn generate_random_name(len: usize) -> String {
+/// Reads the file back and returns the offset of the first block that differs from `data`.
+///
+/// The page cache is dropped first; otherwise the comparison would only check memory.
+pub fn find_mismatch(
+  file: &File,
+  size: u64,
+  data: &mut PassData,
+  buffer: &mut Vec<u8>,
+) -> io::Result<Option<u64>> {
+  posix_fadvise(file, 0, 0, PosixFadviseAdvice::POSIX_FADV_DONTNEED)?;
+  prepare_buffer(buffer, size);
+  let mut expected = vec![0u8; buffer.len()];
+
+  for (offset, len) in chunks(size, buffer.len()) {
+    data.fill(&mut expected[..len]);
+    file.read_exact_at(&mut buffer[..len], offset)?;
+    if buffer[..len] != expected[..len] {
+      return Ok(Some(offset));
+    }
+  }
+  Ok(None)
+}
+
+/// Renames the file to a random name of the same length and removes it.
+///
+/// The rename never replaces an existing entry. When no free name is found or the filesystem
+/// does not support the operation, the file is removed under its own name.
+pub fn remove_obfuscated(path: &Path) -> io::Result<()> {
+  let name_len = path.file_name().map_or(1, |name| name.len());
+
+  for _ in 0..RENAME_ATTEMPTS {
+    let candidate = path.with_file_name(random_name(name_len)?);
+    match renameat2(
+      AT_FDCWD,
+      path,
+      AT_FDCWD,
+      &candidate,
+      RenameFlags::RENAME_NOREPLACE,
+    ) {
+      Ok(()) => return fs::remove_file(&candidate),
+      Err(Errno::EEXIST) => {}
+      Err(_) => break,
+    }
+  }
+  fs::remove_file(path)
+}
+
+fn random_name(len: usize) -> io::Result<String> {
   const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-  let mut name = String::with_capacity(len);
-  let mut byte = [0u8; 1];
-
-  for _ in 0..len {
-    let _ = getrandom_fill(&mut byte);
-    name.push(CHARS[byte[0] as usize % CHARS.len()] as char);
-  }
-
-  name
+  let mut bytes = vec![0u8; len];
+  getrandom_fill(&mut bytes).map_err(random_error)?;
+  Ok(
+    bytes
+      .iter()
+      .map(|byte| CHARS[usize::from(*byte) % CHARS.len()] as char)
+      .collect(),
+  )
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::io::{Read, Seek, SeekFrom, Write};
+  use tempfile::{NamedTempFile, tempdir};
 
   #[test]
-  fn test_generate_random_name_length() {
-    for len in [1, 5, 10, 20] {
-      let name = generate_random_name(len);
-      assert_eq!(name.len(), len);
-      assert!(name.chars().all(|c| c.is_ascii_alphanumeric()));
+  fn passes_cover_the_whole_file_and_verify() {
+    let size = BLOCK_SIZE as u64 + 4097;
+    let temp = NamedTempFile::new().unwrap();
+    temp.as_file().set_len(size).unwrap();
+    let mut buffer = Vec::new();
+
+    for pattern in [OverwritePattern::Byte(0x55), OverwritePattern::Random] {
+      let mut data = PassData::new(pattern).unwrap();
+      let mut again = data.replay();
+      let mut written = 0;
+      overwrite_pass(temp.as_file(), size, &mut data, &mut buffer, &mut |n| {
+        written += n
+      })
+      .unwrap();
+      assert_eq!(written, size);
+      assert_eq!(temp.as_file().metadata().unwrap().len(), size);
+      assert_eq!(
+        find_mismatch(temp.as_file(), size, &mut again, &mut buffer).unwrap(),
+        None
+      );
     }
   }
 
   #[test]
-  fn test_overwrite_pass_fixed_pattern() {
-    let mut temp = tempfile::NamedTempFile::new().unwrap();
-    temp.write_all(&[0u8; 32]).unwrap();
+  fn verification_finds_a_changed_byte() {
+    let size = BLOCK_SIZE as u64 * 2;
+    let temp = NamedTempFile::new().unwrap();
+    let mut buffer = Vec::new();
+    let mut data = PassData::new(OverwritePattern::Random).unwrap();
+    let mut again = data.replay();
+    overwrite_pass(temp.as_file(), size, &mut data, &mut buffer, &mut |_| {}).unwrap();
 
-    let file = temp.reopen().unwrap();
-    overwrite_pass(&file, 32, OverwritePattern::Pattern55, |_| {}).unwrap();
+    let position = BLOCK_SIZE as u64 + 10;
+    let mut byte = [0u8; 1];
+    temp.as_file().read_exact_at(&mut byte, position).unwrap();
+    temp.as_file().write_all_at(&[!byte[0]], position).unwrap();
 
-    let mut verify = temp.reopen().unwrap();
-    verify.seek(SeekFrom::Start(0)).unwrap();
-    let mut buf = [0u8; 32];
-    verify.read_exact(&mut buf).unwrap();
-    assert!(buf.iter().all(|byte| *byte == 0x55));
+    let found = find_mismatch(temp.as_file(), size, &mut again, &mut buffer).unwrap();
+    assert_eq!(found, Some(BLOCK_SIZE as u64));
+  }
+
+  #[test]
+  fn removal_never_replaces_a_neighbor() {
+    let dir = tempdir().unwrap();
+    // Every one-character name is taken, so any rename would hit a neighbor.
+    let names: Vec<String> = ('a'..='z')
+      .chain('0'..='9')
+      .map(|c| c.to_string())
+      .collect();
+    for name in &names {
+      fs::write(dir.path().join(name), name).unwrap();
+    }
+    let target = dir.path().join("Z");
+    fs::write(&target, "target").unwrap();
+
+    remove_obfuscated(&target).unwrap();
+
+    assert!(!target.exists());
+    for name in &names {
+      assert_eq!(&fs::read_to_string(dir.path().join(name)).unwrap(), name);
+    }
   }
 }

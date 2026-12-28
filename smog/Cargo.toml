@@ -1,4 +1,3 @@
-
 [package]
 name = "smog"
 version.workspace = true
@@ -14,21 +13,20 @@ copyright_year = "2026"
 maintainer = "OrbitBits"
 
 [dependencies]
-getrandom = { workspace = true }
 clap = { workspace = true }
-dirs = { workspace = true }
+clap_complete = { workspace = true }
+clap_mangen = { workspace = true }
+getrandom = { workspace = true }
+glob = { workspace = true }
+indicatif = { workspace = true }
 libc = { workspace = true }
 nix = { workspace = true }
+owo-colors = { workspace = true }
 rand = { workspace = true }
 rayon = { workspace = true }
-tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 walkdir = { workspace = true }
-lazy_static = { workspace = true }
-indicatif = { workspace = true }
-atty = { workspace = true }
-num_cpus = { workspace = true }
-owo-colors = { workspace = true }
-glob = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3.27.0"

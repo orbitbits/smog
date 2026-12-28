@@ -1,48 +1,25 @@
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-pub fn verify_os(message: &str) {
-  if !cfg!(unix) {
-    eprintln!("{message}");
-    std::process::exit(1);
-  }
-}
+use nix::unistd::{User, geteuid, getuid};
 
 pub fn is_superuser() -> bool {
-  let euid = unsafe { libc::geteuid() };
-  euid == 0
+  geteuid().is_root()
 }
 
-pub fn ignore_superuser(message: &str) {
-  if is_superuser() {
-    eprintln!("{message}");
-    std::process::exit(1);
-  }
+pub fn binary_in_path(binary: &str) -> bool {
+  env::var_os("PATH")
+    .is_some_and(|paths| env::split_paths(&paths).any(|dir| dir.join(binary).is_file()))
 }
 
-pub fn verify_dependencies(message: &str, dependencies: &[&str]) {
-  for dep in dependencies {
-    if !binary_in_path(dep) {
-      eprintln!("{}{}", message, dep);
-      std::process::exit(1);
-    }
-  }
-}
-
-fn binary_in_path(binary: &str) -> bool {
-  if binary.contains(std::path::MAIN_SEPARATOR) {
-    return Path::new(binary).is_file();
-  }
-
-  let Some(paths) = env::var_os("PATH") else {
-    return false;
-  };
-
-  env::split_paths(&paths).any(|dir| is_executable_file(dir.join(binary)))
-}
-
-fn is_executable_file(path: PathBuf) -> bool {
-  path.is_file()
+/// Home directories to protect: the one in the environment and the one of the account.
+pub fn home_dirs() -> Vec<PathBuf> {
+  let account = User::from_uid(getuid()).ok().flatten().map(|user| user.dir);
+  env::var_os("HOME")
+    .map(PathBuf::from)
+    .into_iter()
+    .chain(account)
+    .collect()
 }
 
 #[cfg(test)]
@@ -50,7 +27,7 @@ mod tests {
   use super::*;
 
   #[test]
-  fn test_binary_in_path_for_missing_binary() {
+  fn missing_binary_is_not_found() {
     assert!(!binary_in_path("smog-binary-that-should-not-exist"));
   }
 }

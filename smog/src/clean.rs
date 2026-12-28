@@ -1,654 +1,433 @@
-use crate::config::{APP_NAME, SPACE};
-/// Clean operations for secure file and trash deletion.
-/// Handles UI selection, file collection and secure erase orchestration.
-use crate::disk::{self, WipeMode};
-use crate::icons::{Icon, IconType};
-use crate::sys_checks::ignore_superuser;
-use glob::glob;
+//! Orchestration of file, trash and device destruction.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{self, IsTerminal};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use indicatif::{ProgressBar, ProgressStyle};
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::getppid;
-use owo_colors::OwoColorize;
+use nix::sys::statfs::{BTRFS_SUPER_MAGIC, FsType, statfs};
 use rayon::ThreadPoolBuilder;
 use rayon::prelude::*;
-use std::collections::HashSet;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
-use std::thread;
-use walkdir::WalkDir;
 
-use crate::file_utils::delete_folders_empty;
-use crate::shred;
-use crate::shred::progress::{ProgressMode, create_completed_progress_line};
-use crate::trash_utils::{take_all_trash_cans, trash_roots};
-use crate::{eprintln_safe, println_safe};
+use crate::config::SPACE;
+use crate::disk::{self, WipeOptions};
+use crate::file_utils::{remove_directories, sync_parents};
+use crate::mounts::Mount;
+use crate::output::{printable, printable_name};
+use crate::report::{Report, human_size};
+use crate::shred::progress::{ProgressLine, completed_line};
+use crate::shred::{ShredError, ShredOptions, shred_file, work_size};
+use crate::sysfs::DeviceType;
+use crate::targets::{Collector, FileTarget, Targets};
+use crate::trash_utils::{SIZE_CACHE, TRASH_PARTS};
+use crate::zenity::{self, ProgressDialog};
+use crate::{print_safe, println_safe};
 
-static RAYON_INIT: OnceLock<()> = OnceLock::new();
+pub const DEFAULT_FILE_PASSES: u32 = 3;
+
+/// Filesystems that write new data elsewhere instead of replacing the old blocks.
+const COPY_ON_WRITE: [(FsType, &str); 4] = [
+  (BTRFS_SUPER_MAGIC, "btrfs"),
+  (FsType(0x2fc1_2fc1), "zfs"),
+  (FsType(0xca45_1a4e), "bcachefs"),
+  (FsType(0xf2f5_2010), "f2fs"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UiMode {
+pub enum UiMode {
   Zenity,
   Indicatif,
   Standard,
 }
 
-fn init_thread_pool() {
-  RAYON_INIT.get_or_init(|| {
-    let n_threads = std::env::var("SMOG_THREADS")
-      .ok()
-      .and_then(|v| v.parse::<usize>().ok())
-      .unwrap_or_else(num_cpus::get);
-    let _ = ThreadPoolBuilder::new()
-      .num_threads(n_threads)
-      .build_global();
-  });
-}
-
-fn env_flag(name: &str) -> bool {
-  std::env::var(name).ok().map(|v| v == "1").unwrap_or(false)
-}
-
-fn ui_mode() -> UiMode {
-  if env_flag("SMOG_USE_PROGRESSBAR") {
-    UiMode::Indicatif
-  } else if env_flag("SMOG_USE_ZENITY") {
-    UiMode::Zenity
-  } else {
-    UiMode::Standard
-  }
-}
-
-fn extra_passes(iterations: &str) -> u32 {
-  iterations.parse::<u32>().unwrap_or(0)
-}
-
-fn shred_options(iterations: &str, ui_mode: UiMode) -> shred::ShredOptions {
-  let progress_mode = match ui_mode {
-    UiMode::Zenity => ProgressMode::Silent,
-    UiMode::Indicatif => ProgressMode::Indicatif,
-    UiMode::Standard => ProgressMode::Standard,
-  };
-
-  shred::ShredOptions {
-    extra_passes: extra_passes(iterations),
-    use_gutmann: true,
-    progress_mode,
-  }
-}
-
-fn show_confirmation_dialog(message: &str) -> bool {
-  let output = Command::new("zenity")
-    .arg("--question")
-    .arg(format!("--title={} - Confirmation", APP_NAME))
-    .arg(format!("--text={message}"))
-    .arg("--width=500")
-    .output();
-
-  match output {
-    Ok(result) => result.status.success(),
-    Err(_) => {
-      eprintln_safe!("Failed to execute zenity. Make sure zenity is installed.");
-      false
+impl UiMode {
+  pub fn from_env() -> Self {
+    let enabled = |name| std::env::var_os(name).is_some_and(|value| value == "1");
+    if enabled("SMOG_USE_PROGRESSBAR") {
+      Self::Indicatif
+    } else if enabled("SMOG_USE_ZENITY") {
+      Self::Zenity
+    } else {
+      Self::Standard
     }
   }
 }
 
-fn show_confirmation_prompt(message: &str) -> bool {
-  if !atty::is(atty::Stream::Stdin) {
-    return false;
-  }
-
-  print!("{SPACE}{message} [y/N]: ");
-  let _ = io::stdout().flush();
-
-  let mut answer = String::new();
-  if io::stdin().read_line(&mut answer).is_err() {
-    return false;
-  }
-
-  matches!(
-    answer.trim().to_ascii_lowercase().as_str(),
-    "y" | "yes" | "s" | "sim"
-  )
+pub struct RunOptions {
+  pub shred: ShredOptions,
+  pub ui: UiMode,
+  pub confirm: bool,
+  pub dry_run: bool,
 }
 
-fn confirm_or_return(
-  confirm: bool,
-  ui_mode: UiMode,
-  zenity_message: &str,
-  tty_message: &str,
-) -> bool {
-  if !confirm {
+/// Asks for confirmation when `--confirm` was given.
+pub fn confirmed(options: &RunOptions, question: &str, report: &mut Report) -> bool {
+  if !options.confirm || options.dry_run {
     return true;
   }
-
-  match ui_mode {
-    UiMode::Zenity => show_confirmation_dialog(zenity_message),
-    UiMode::Indicatif | UiMode::Standard => show_confirmation_prompt(tty_message),
-  }
-}
-
-fn collect_files_from_tree(dir: &Path) -> Vec<PathBuf> {
-  WalkDir::new(dir)
-    .into_iter()
-    .filter_map(|entry| entry.ok())
-    .filter(|entry| entry.file_type().is_file())
-    .map(|entry| entry.path().to_path_buf())
-    .collect()
-}
-
-fn is_glob_pattern(value: &str) -> bool {
-  value
-    .chars()
-    .any(|c| matches!(c, '*' | '?' | '[' | ']' | '{' | '}'))
-}
-
-fn dedupe_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-  let mut seen = HashSet::new();
-  let mut unique = Vec::new();
-
-  for path in paths {
-    let key = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-    if seen.insert(key) {
-      unique.push(path);
-    }
-  }
-
-  unique
-}
-
-#[derive(Default)]
-struct ResolvedTargets {
-  files: Vec<PathBuf>,
-  directories: Vec<PathBuf>,
-  block_devices: Vec<PathBuf>,
-}
-
-fn collect_target(
-  path: &Path,
-  files: &mut Vec<PathBuf>,
-  directories: &mut Vec<PathBuf>,
-  devices: &mut Vec<PathBuf>,
-) {
-  if path.is_dir() {
-    files.extend(collect_files_from_tree(path));
-    directories.push(path.to_path_buf());
-  } else if disk::is_block_device(path) {
-    devices.push(path.to_path_buf());
-  } else if path.is_file() {
-    files.push(path.to_path_buf());
-  }
-}
-
-fn resolve_targets(inputs: &[String]) -> ResolvedTargets {
-  let mut files = Vec::new();
-  let mut directories = Vec::new();
-  let mut block_devices = Vec::new();
-
-  for input in inputs {
-    let literal_path = Path::new(input);
-
-    if literal_path == Path::new("/") {
-      println_safe!(
-        "{SPACE}{} {}",
-        Icon::new(IconType::Warning),
-        "Refusing to process '/'.".yellow()
-      );
-      continue;
-    }
-
-    if literal_path.exists() {
-      collect_target(
-        literal_path,
-        &mut files,
-        &mut directories,
-        &mut block_devices,
-      );
-      continue;
-    }
-
-    if !is_glob_pattern(input) {
-      println_safe!(
-        "{SPACE}{} {}",
-        Icon::new(IconType::Warning),
-        format!("Path not found: {input}").yellow()
-      );
-      continue;
-    }
-
-    let mut found_match = false;
-    match glob(input) {
-      Ok(matches) => {
-        for matched_path in matches.flatten() {
-          found_match = true;
-          if matched_path == Path::new("/") {
-            println_safe!(
-              "{SPACE}{} {}",
-              Icon::new(IconType::Warning),
-              "Refusing to process '/'.".yellow()
-            );
-            continue;
-          }
-
-          collect_target(
-            &matched_path,
-            &mut files,
-            &mut directories,
-            &mut block_devices,
-          );
-        }
+  let accepted = match options.ui {
+    UiMode::Zenity => zenity::confirm(&format!("{question}\nThis action is irreversible.")),
+    UiMode::Indicatif | UiMode::Standard => {
+      if !io::stdin().is_terminal() {
+        report.cancel("Operation canceled: --confirm requires a terminal.");
+        return false;
       }
-      Err(_) => {
-        println_safe!(
-          "{SPACE}{} {}",
-          Icon::new(IconType::Warning),
-          format!("Invalid glob pattern: {input}").yellow()
-        );
-        continue;
-      }
+      print_safe!("{SPACE}{question} [y/N]: ");
+      let mut answer = String::new();
+      io::stdin().read_line(&mut answer).is_ok()
+        && matches!(
+          answer.trim().to_ascii_lowercase().as_str(),
+          "y" | "yes" | "s" | "sim"
+        )
     }
+  };
+  if !accepted {
+    report.cancel("Operation canceled by the user.");
+  }
+  accepted
+}
 
-    if !found_match {
-      println_safe!(
-        "{SPACE}{} {}",
-        Icon::new(IconType::Warning),
-        format!("No files match pattern: {input}").yellow()
-      );
+pub fn wipe_devices(devices: &[PathBuf], options: &WipeOptions, report: &mut Report) {
+  for device in devices {
+    if !disk::wipe_block_device(device, options, report) {
+      break;
     }
   }
+  let verb = if options.dry_run {
+    "would be wiped"
+  } else {
+    "wiped"
+  };
+  report.summarize(&format!("{} device(s) {verb}.", report.processed.len()));
+}
 
-  ResolvedTargets {
-    files: dedupe_paths(files),
-    directories: dedupe_paths(directories),
-    block_devices: dedupe_paths(block_devices),
+/// Destroys files, links and directories already collected.
+pub fn destroy(targets: &Targets, options: &RunOptions, report: &mut Report) {
+  warn_about_storage(&targets.files, report);
+
+  if options.dry_run {
+    preview(targets, options, report);
+    return;
   }
-}
-
-fn shred_file_path(path: &Path, options: &shred::ShredOptions) -> bool {
-  path
-    .to_str()
-    .map(|filepath| shred::shred_file_with_options(filepath, APP_NAME, options.clone()))
-    .unwrap_or(false)
-}
-
-fn batch_shred_options(iterations: &str) -> shred::ShredOptions {
-  shred::ShredOptions {
-    progress_mode: ProgressMode::Silent,
-    ..shred_options(iterations, UiMode::Standard)
-  }
-}
-
-fn create_total_files_progress_bar(total_files: usize) -> ProgressBar {
-  let pb = ProgressBar::new(total_files as u64);
-  let style = ProgressStyle::default_bar()
-    .template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} files")
-    .unwrap_or_else(|_| ProgressStyle::default_bar())
-    .progress_chars("#>-");
-  pb.set_style(style);
-  pb
-}
-
-fn run_parallel_shred<F>(files: &[PathBuf], options: &shred::ShredOptions, on_processed: F) -> usize
-where
-  F: Fn(&Path, bool) + Sync + Send,
-{
-  let success_count = AtomicUsize::new(0);
-
-  files.par_iter().for_each(|path| {
-    let success = shred_file_path(path, options);
-    if success {
-      success_count.fetch_add(1, Ordering::Relaxed);
-    }
-    on_processed(path, success);
-  });
-
-  success_count.load(Ordering::Relaxed)
-}
-
-fn shred_files_standard_parallel(files: &[PathBuf], iterations: &str) -> usize {
-  let options = batch_shred_options(iterations);
-  run_parallel_shred(files, &options, |path, success| {
-    if success {
-      let filename = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .or_else(|| path.to_str())
-        .unwrap_or("unknown");
-      println_safe!("{}", create_completed_progress_line(APP_NAME, filename));
-    }
-  })
-}
-
-fn shred_files_indicatif_parallel(files: &[PathBuf], iterations: &str) -> usize {
-  let options = batch_shred_options(iterations);
-  let progress_bar = create_total_files_progress_bar(files.len());
-  let progress_bar_for_workers = progress_bar.clone();
-
-  let success = run_parallel_shred(files, &options, move |_path, _success| {
-    progress_bar_for_workers.inc(1);
-  });
-
-  progress_bar.finish_with_message(format!(
-    "Completed! {}/{} file(s)",
-    files.len(),
-    files.len()
-  ));
-  success
-}
-
-fn shred_files_with_zenity_parallel(
-  files: &[PathBuf],
-  iterations: &str,
-  progress_title: &str,
-) -> usize {
-  let total = files.len();
-  let mut zenity = Command::new("zenity")
-    .arg("--progress")
-    .arg(format!("--title={} - {}", APP_NAME, progress_title))
-    .arg("--text=Starting...")
-    .arg("--percentage=0")
-    .arg("--auto-close")
-    .arg("--width=700")
-    .arg("--height=120")
-    .stdin(Stdio::piped())
-    .stdout(Stdio::null())
-    .spawn()
-    .ok();
-
-  let mut zenity_stdin = zenity.as_mut().and_then(|child| child.stdin.take());
-  let options = batch_shred_options(iterations);
-  let (tx, rx) = mpsc::channel();
-  let files_owned = files.to_vec();
-
-  thread::scope(|scope| {
-    scope.spawn(move || {
-      files_owned.par_iter().for_each_with(tx, |sender, file| {
-        let success = shred_file_path(file, &options);
-        let _ = sender.send((file.clone(), success));
-      });
-    });
-
-    let mut success_count = 0usize;
-    let mut processed_files = Vec::with_capacity(total);
-
-    for (index, (file, success)) in rx.into_iter().enumerate() {
-      let percent = (index + 1)
-        .saturating_mul(100)
-        .checked_div(total)
-        .unwrap_or(100)
-        .min(100);
-
-      let file_str = file.to_str().unwrap_or("");
-      let message = format!("[# {}/{}] {}", index + 1, total, file_str);
-
-      let mut zenity_unavailable = false;
-      if let (Some(child), Some(stdin)) = (zenity.as_mut(), zenity_stdin.as_mut()) {
-        let _ = writeln!(stdin, "# {message}");
-        let _ = writeln!(stdin, "{percent}");
-        let _ = stdin.flush();
-
-        if let Some(status) = child.try_wait().ok().flatten()
-          && !status.success()
-        {
-          zenity_unavailable = true;
-        }
-      }
-
-      if zenity_unavailable {
-        zenity_stdin = None;
-        zenity = None;
-      }
-
-      if success {
-        success_count += 1;
-        processed_files.push(message);
-      }
-    }
-
-    if let (Some(mut child), Some(mut stdin)) = (zenity, zenity_stdin) {
-      let _ = writeln!(stdin, "# Completed! {} file(s) processed.", total);
-      let _ = writeln!(stdin, "100");
-      let _ = stdin.flush();
-
-      if child.wait().ok().is_some_and(|status| status.success()) {
-        let list = processed_files.join("\n");
-        if let Ok(mut summary) = Command::new("zenity")
-          .arg("--text-info")
-          .arg(format!("--title={APP_NAME}\nFiles that turned to ashes:"))
-          .arg("--width=700")
-          .arg("--height=350")
-          .arg("--font=Monospace 10")
-          .arg("--ok-label=Understood")
-          .arg("--cancel-label=Exit")
-          .stdin(Stdio::piped())
-          .spawn()
-        {
-          if let Some(summary_stdin) = summary.stdin.as_mut() {
-            let _ = summary_stdin.write_all(list.as_bytes());
-          }
-          let _ = summary.wait();
-        }
-      }
-    }
-
-    success_count
-  })
-}
-
-fn shred_files(files: &[PathBuf], iterations: &str, ui_mode: UiMode) -> usize {
-  if files.is_empty() {
-    return 0;
-  }
-
-  match ui_mode {
-    UiMode::Zenity => shred_files_with_zenity_parallel(files, iterations, "Progress"),
-    UiMode::Indicatif => shred_files_indicatif_parallel(files, iterations),
-    UiMode::Standard if files.len() == 1 => {
-      let options = shred_options(iterations, UiMode::Standard);
-      usize::from(shred_file_path(&files[0], &options))
-    }
-    UiMode::Standard => shred_files_standard_parallel(files, iterations),
-  }
-}
-
-fn print_canceled() {
-  println_safe!(
-    "{SPACE}{} {}",
-    Icon::new(IconType::Warning),
-    "Operation canceled by the user.".yellow()
-  );
-}
-
-fn finish(close_term: bool) {
-  if close_term {
-    let _ = kill(getppid(), Signal::SIGHUP);
-  }
-}
-
-pub fn clean_paths(
-  objs: &[String],
-  iterations: Option<&str>,
-  mode: Option<WipeMode>,
-  close_term: bool,
-  confirm: bool,
-) {
-  init_thread_pool();
-  let ui_mode = ui_mode();
-
-  println_safe!("{SPACE}Scanning file(s)...");
-  let resolved = resolve_targets(objs);
-  if resolved.files.is_empty()
-    && resolved.directories.is_empty()
-    && resolved.block_devices.is_empty()
-  {
-    println_safe!(
-      "{SPACE}{} {}",
-      Icon::new(IconType::Warning),
-      "No valid target found.".yellow()
-    );
+  if !confirmed(options, "Permanently destroy these files?", report) {
     return;
   }
 
-  if !resolved.block_devices.is_empty() {
-    if !resolved.files.is_empty() || !resolved.directories.is_empty() {
-      println_safe!(
-        "{SPACE}{} {}",
-        Icon::new(IconType::Warning),
-        "Do not mix block devices with file/folder targets in the same command.".yellow()
-      );
+  shred_files(&targets.files, options, report);
+  if !options.shred.keep && !report.canceled {
+    for link in &targets.links {
+      match fs::remove_file(link) {
+        Ok(()) => report.unlink(link),
+        Err(err) => report.fail(link, format!("cannot remove: {err}")),
+      }
+    }
+    let files = targets.files.iter().map(|file| file.path.as_path());
+    sync_parents(
+      files.chain(targets.links.iter().map(PathBuf::as_path)),
+      report,
+    );
+    remove_directories(&targets.directories, report);
+  }
+
+  let action = if options.shred.keep {
+    "overwritten"
+  } else {
+    "overwritten and removed"
+  };
+  let verified = if options.shred.verify {
+    ", last pass verified"
+  } else {
+    ""
+  };
+  report.summarize(&format!(
+    "{} file(s) {action} ({}){verified}.",
+    report.processed.len(),
+    human_size(report.bytes())
+  ));
+}
+
+fn preview(targets: &Targets, options: &RunOptions, report: &mut Report) {
+  for file in &targets.files {
+    println_safe!("{SPACE}{}  {}", printable(&file.path), human_size(file.len));
+    report.process(&file.path, file.len);
+  }
+  if !options.shred.keep {
+    for link in &targets.links {
+      println_safe!("{SPACE}{}  (entry only)", printable(link));
+      report.unlink(link);
+    }
+    report.directories_removed = targets.directories.len();
+  }
+  report.summarize(&format!(
+    "Dry run: {} file(s) ({}), {} other entries and {} directories. Nothing was changed.",
+    targets.files.len(),
+    human_size(report.bytes()),
+    report.unlinked.len(),
+    report.directories_removed
+  ));
+}
+
+/// Empties the given trash directories, keeping their structure.
+pub fn empty_trash(dirs: &[PathBuf], mounts: &[Mount], options: &RunOptions, report: &mut Report) {
+  let mut collector = Collector::new(mounts, Vec::new(), report);
+  for dir in dirs {
+    for part in TRASH_PARTS {
+      let part = dir.join(part);
+      if fs::symlink_metadata(&part).is_ok_and(|meta| meta.is_dir()) {
+        collector.add_tree(&part, false);
+      }
+    }
+    let cache = dir.join(SIZE_CACHE);
+    if fs::symlink_metadata(&cache).is_ok_and(|meta| meta.is_file()) {
+      collector.add_path(&cache);
+    }
+  }
+  let targets = collector.finish();
+  if targets.is_empty() {
+    report.summarize("Trash is already empty.");
+    return;
+  }
+  destroy(&targets, options, report);
+}
+
+/// Overwriting is only meaningful when the storage replaces the old data in place.
+fn warn_about_storage(files: &[FileTarget], report: &mut Report) {
+  let by_device: HashMap<u64, &FileTarget> = files.iter().map(|file| (file.dev, file)).collect();
+  for (device, file) in by_device {
+    let fs_type = statfs(&file.path).ok().map(|stat| stat.filesystem_type());
+    let place = printable(file.path.parent().unwrap_or(&file.path));
+    if let Some((_, name)) = COPY_ON_WRITE
+      .iter()
+      .find(|(magic, _)| Some(*magic) == fs_type)
+    {
+      report.warn(format!(
+        "{place} is on {name}, which does not overwrite in place: old data may remain."
+      ));
+    } else if disk::storage_of(device) == DeviceType::Ssd {
+      report.warn(format!(
+        "{place} is on an SSD, which may keep copies overwriting cannot reach."
+      ));
+    }
+  }
+
+  let linked = files.iter().filter(|file| file.links > 1).count();
+  if linked > 0 {
+    report.warn(format!(
+      "{linked} file(s) have other hard links: the content is destroyed under every name."
+    ));
+  }
+}
+
+/// Parallel writes also pay off on rotational disks, where the kernel groups the syncs of
+/// several files into one.
+fn thread_count() -> usize {
+  std::env::var("SMOG_THREADS")
+    .ok()
+    .and_then(|value| value.parse().ok())
+    .filter(|threads| *threads > 0)
+    .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from))
+}
+
+fn shred_files(files: &[FileTarget], options: &RunOptions, report: &mut Report) {
+  match files {
+    [] => {}
+    [file] if options.ui == UiMode::Standard => shred_single(file, options, report),
+    _ => shred_batch(files, options, report),
+  }
+}
+
+fn shred_single(file: &FileTarget, options: &RunOptions, report: &mut Report) {
+  let total = work_size(file.len, options.shred.passes);
+  let mut progress = ProgressLine::new(printable_name(&file.path), total);
+  let result = shred_file(file, &options.shred, &mut Vec::new(), &mut |bytes| {
+    progress.advance(bytes)
+  });
+  match result {
+    Ok(()) => {
+      progress.finish();
+      report.process(&file.path, file.len);
+    }
+    Err(err) => {
+      progress.abandon();
+      report.fail(&file.path, err);
+    }
+  }
+}
+
+fn shred_batch(files: &[FileTarget], options: &RunOptions, report: &mut Report) {
+  let pool = match ThreadPoolBuilder::new().num_threads(thread_count()).build() {
+    Ok(pool) => pool,
+    Err(err) => {
+      report.cancel(&format!("Cannot start the worker threads: {err}"));
       return;
     }
-
-    let mut completed = 0usize;
-    for device in resolved.block_devices {
-      match disk::wipe_block_device(&device, mode, iterations) {
-        Ok(true) => completed += 1,
-        Ok(false) => return,
-        Err(err) => {
-          println_safe!(
-            "{SPACE}{} {}",
-            Icon::new(IconType::Error),
-            format!("Disk wipe failed for {}: {err}", device.display()).red()
-          );
-          return;
-        }
-      }
+  };
+  let ui = match BatchUi::new(options.ui, files.len()) {
+    Ok(ui) => ui,
+    Err(err) => {
+      report.cancel(&format!("Cannot open the progress window: {err}"));
+      return;
     }
-
-    println_safe!(
-      "{SPACE}{} {}",
-      Icon::new(IconType::Check),
-      format!("{completed} device(s) securely wiped.").green()
-    );
-    finish(close_term);
-    return;
-  }
-
-  ignore_superuser(&format!(
-    "{} cannot be run with superuser (root) with ID 0. Aborted!",
-    APP_NAME
-  ));
-
-  let confirmed = confirm_or_return(
-    confirm,
-    ui_mode,
-    "Want to permanently delete the file(s) SECURELY?\nWARNING!!! THIS ACTION IS IRREVERSIBLE IF YOU CLICK \"YES\"!",
-    "Are you sure you want to proceed with the operation?",
-  );
-  if !confirmed {
-    print_canceled();
-    return;
-  }
-
-  let file_iterations = iterations.unwrap_or("3");
-  let count = shred_files(&resolved.files, file_iterations, ui_mode);
-  for directory in resolved.directories {
-    let _ = delete_folders_empty(&directory, false);
-  }
-
-  println_safe!(
-    "{SPACE}{} {} {}",
-    Icon::new(IconType::Check),
-    count.to_string().green(),
-    "file(s) securely deleted. No traces.".green()
-  );
-  finish(close_term);
-}
-
-pub fn clean_trash(iterations: &str, close_term: bool, confirm: bool) {
-  init_thread_pool();
-  let ui_mode = ui_mode();
-
-  let confirmed = confirm_or_return(
-    confirm,
-    ui_mode,
-    "Do you want to empty the trash securely?\nAll files will be permanently destroyed!",
-    "Are you sure you want to proceed with the operation?",
-  );
-  if !confirmed {
-    print_canceled();
-    return;
-  }
-
-  let list_trash = trash_roots();
-  if list_trash.is_empty() {
-    println_safe!(
-      "{SPACE}{} {}",
-      Icon::new(IconType::Warning),
-      "Trash is already empty. :)".green()
-    );
-    return;
-  }
-
-  println_safe!("{SPACE}Scanning trash directories...");
-
-  let trash_user = dirs::data_local_dir()
-    .unwrap_or_else(|| {
-      PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| String::from("~")))
-        .join(".local/share")
-    })
-    .join("Trash/files");
-
-  let mut all_files = Vec::new();
-  if trash_user.exists() {
-    all_files.extend(collect_files_from_tree(&trash_user));
-  }
-
-  let trash_cans = take_all_trash_cans(&list_trash);
-  for trash_path in &trash_cans {
-    all_files.extend(collect_files_from_tree(trash_path));
-  }
-
-  if all_files.is_empty() {
-    println_safe!(
-      "{SPACE}{} {}",
-      Icon::new(IconType::Warning),
-      "Trash is already empty. :)".green()
-    );
-    return;
-  }
-
-  let success = Some(shred_files(&all_files, iterations, ui_mode));
-
-  let Some(count) = success else {
-    print_canceled();
-    return;
   };
 
-  if trash_user.exists() {
-    let _ = delete_folders_empty(&trash_user, true);
+  let canceled = AtomicBool::new(false);
+  let state = Mutex::new((ui, report));
+  pool.install(|| {
+    files.par_iter().for_each_init(Vec::new, |buffer, file| {
+      if canceled.load(Ordering::Relaxed) {
+        return;
+      }
+      let result = shred_file(file, &options.shred, buffer, &mut |_| {});
+      let mut guard = state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+      let (ui, report) = &mut *guard;
+      if !ui.file_done(file, result, report) {
+        canceled.store(true, Ordering::Relaxed);
+      }
+    });
+  });
+
+  let (ui, report) = state
+    .into_inner()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
+  ui.finish(report);
+  let handled = report.processed.len() + report.failed.len();
+  if canceled.load(Ordering::Relaxed) && handled < files.len() {
+    report.cancel("Progress window closed: the remaining files were not touched.");
   }
-  for trash_path in &trash_cans {
-    let _ = delete_folders_empty(trash_path, true);
+}
+
+enum BatchUi {
+  Lines,
+  Bar(ProgressBar),
+  Zenity {
+    dialog: ProgressDialog,
+    done: usize,
+    total: usize,
+  },
+}
+
+impl BatchUi {
+  fn new(mode: UiMode, total: usize) -> io::Result<Self> {
+    Ok(match mode {
+      UiMode::Standard => Self::Lines,
+      UiMode::Indicatif => {
+        let template =
+          "{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} files";
+        let style = ProgressStyle::with_template(template)
+          .unwrap_or_else(|_| ProgressStyle::default_bar())
+          .progress_chars("#>-");
+        Self::Bar(ProgressBar::new(total as u64).with_style(style))
+      }
+      UiMode::Zenity => Self::Zenity {
+        dialog: ProgressDialog::open()?,
+        done: 0,
+        total,
+      },
+    })
   }
 
-  println_safe!(
-    "{SPACE}{} {} {}",
-    Icon::new(IconType::Check),
-    count.to_string().green(),
-    "file(s) securely deleted. No traces.".green()
-  );
+  /// Records the result of a file. Returns `false` when the user canceled.
+  fn file_done(
+    &mut self,
+    file: &FileTarget,
+    result: Result<(), ShredError>,
+    report: &mut Report,
+  ) -> bool {
+    let success = result.is_ok();
+    let record = || match result {
+      Ok(()) => report.process(&file.path, file.len),
+      Err(err) => report.fail(&file.path, err),
+    };
+    match self {
+      Self::Lines => {
+        record();
+        if success {
+          println_safe!("{}", completed_line(&printable_name(&file.path)));
+        }
+        true
+      }
+      Self::Bar(bar) => {
+        bar.suspend(record);
+        bar.inc(1);
+        true
+      }
+      Self::Zenity {
+        dialog,
+        done,
+        total,
+      } => {
+        record();
+        *done += 1;
+        let text = format!("[{done}/{total}] {}", printable(&file.path));
+        dialog.update(*done * 100 / *total, &text)
+      }
+    }
+  }
 
-  finish(close_term);
+  fn finish(self, report: &Report) {
+    match self {
+      Self::Lines => {}
+      Self::Bar(bar) => bar.finish(),
+      Self::Zenity { dialog, .. } => {
+        dialog.close();
+        let list: Vec<&str> = report
+          .processed
+          .iter()
+          .map(|item| item.path.as_str())
+          .collect();
+        zenity::show_list("Files that turned to ashes", &list.join("\n"));
+      }
+    }
+  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::os::unix::fs::symlink;
 
+  // The binary is never run with --trash in tests: it would also reach the trash of the volumes
+  // mounted on this machine.
   #[test]
-  fn test_collect_files_from_tree() {
-    let path = Path::new("/tmp");
-    let _files = collect_files_from_tree(path);
-  }
+  fn trash_removes_data_and_metadata_once_and_spares_link_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(outside.join("empty")).unwrap();
+    let trash = dir.path().join("Trash");
+    for part in TRASH_PARTS {
+      fs::create_dir_all(trash.join(part)).unwrap();
+    }
+    fs::create_dir(trash.join("files/folder")).unwrap();
+    fs::write(trash.join("files/folder/a"), "x").unwrap();
+    fs::write(trash.join("info/folder.trashinfo"), "Path=/secret").unwrap();
+    fs::write(trash.join(SIZE_CACHE), "1 2 folder").unwrap();
+    symlink(&outside, trash.join("files/link")).unwrap();
 
-  #[test]
-  fn test_extra_passes_parse() {
-    assert_eq!(extra_passes("4"), 4);
-    assert_eq!(extra_passes("invalid"), 0);
+    let options = RunOptions {
+      shred: ShredOptions {
+        passes: 1,
+        verify: false,
+        force: false,
+        keep: false,
+      },
+      ui: UiMode::Standard,
+      confirm: false,
+      dry_run: false,
+    };
+    let mut report = Report::default();
+    empty_trash(&[trash.clone(), trash.clone()], &[], &options, &mut report);
+
+    assert!(report.success(), "{report:?}");
+    assert_eq!(report.processed.len(), 3);
+    for part in TRASH_PARTS {
+      assert_eq!(fs::read_dir(trash.join(part)).unwrap().count(), 0);
+    }
+    assert!(!trash.join(SIZE_CACHE).exists());
+    assert!(outside.join("empty").exists());
   }
 }
