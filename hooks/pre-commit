@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+# Enable once per clone: make hooks
+
+if ! make --no-print-directory check; then
+  echo "[smog] Checks failed. Commit aborted." >&2
+  exit 1
+fi

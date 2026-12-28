@@ -1,0 +1,16 @@
+Package: smog
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: William Canin <hello.williamcanin@gmail.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: libc6 (>= @GLIBC@), libgcc-s1
+Suggests: libxkbcommon0, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0
+Homepage: https://orbitbits.com/smog
+Description: secure data erasure for files, folders and block devices
+ Smog overwrites files and folders before removing them, empties the trash,
+ overwrites free space and wipes block devices.
+ .
+ The optional window mode (SMOG_USE_GUI=1) needs a Wayland or X11 session and
+ the suggested libraries.

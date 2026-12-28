@@ -1,0 +1,27 @@
+#!/usr/bin/env sh
+# Enable once per clone: make hooks
+#
+# The changelog is generated from the commit messages, so they must follow
+# Conventional Commits.
+
+subject=$(head -n 1 "$1")
+types="feat|fix|perf|refactor|docs|style|test|build|ci|chore|revert"
+
+case "$subject" in
+"Merge "* | "Revert "* | "fixup! "* | "squash! "*) exit 0 ;;
+esac
+
+if ! printf '%s\n' "$subject" | grep -Eq "^($types)(\([a-zA-Z0-9_./-]+\))?!?: .+"; then
+  cat >&2 <<EOF
+[smog] Invalid commit message: $subject
+
+Use:      <type>(optional-scope): <message>
+Breaking: <type>!: <message>
+Types:    $types
+
+Examples:
+  feat: add a new wipe mode
+  fix(trash): keep files that failed to be overwritten
+EOF
+  exit 1
+fi

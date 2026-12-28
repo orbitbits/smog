@@ -1,0 +1,4 @@
+# The binary is built from source by the release workflow, not by rpmbuild.
+Filters = [
+  "no-signature",
+]

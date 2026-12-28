@@ -1,0 +1,329 @@
+.\"
+.TH "SMOG" "1" "" "Smog 0.4.0" "User Commands"
+.SH NAME
+smog \- secure data erasure for files, folders and block devices
+.SH SYNOPSIS
+\f[B]smog\f[R] [\f[I]options\f[R]] \f[I]target\f[R]\&...
+.PP
+\f[B]smog\f[R] [\f[I]options\f[R]] \f[CR]\-\-trash\f[R]
+.PP
+\f[B]smog\f[R] [\f[I]options\f[R]] \f[CR]\-\-free\-space\f[R]
+\f[I]dir\f[R]
+.PP
+\f[B]smog\f[R] \f[CR]\-\-completions\f[R] \f[I]shell\f[R]
+.PP
+\f[B]smog\f[R] \f[CR]\-\-credits\f[R]
+.PP
+\f[B]sudo smog\f[R] [\f[I]options\f[R]] \f[I]device\f[R]
+.SH DESCRIPTION
+\f[B]smog\f[R] overwrites files, folders, free space and block devices
+before it removes them.
+Each pass writes a fixed pattern or random data.
+The last pass is always random.
+.PP
+Run \f[B]smog\f[R] as your regular user.
+Root is accepted only to wipe block devices.
+.PP
+Overwriting reaches only the blocks that the storage is asked to write.
+Some filesystems, SSDs and links keep copies that overwriting cannot
+reach.
+See LIMITS.
+.SH OPTIONS
+.TP
+\f[I]target\f[R]\&...
+Files, folders, block devices or glob patterns, such as \f[CR]*.txt\f[R]
+or \f[CR]my/folder/*.txt\f[R].
+Symbolic links are removed.
+They are never followed.
+A \f[CR]*\f[R] does not match hidden files.
+Mount points inside a folder are skipped and reported.
+Cannot be combined with \f[CR]\-\-trash\f[R],
+\f[CR]\-\-free\-space\f[R], \f[CR]\-\-completions\f[R] or
+\f[CR]\-\-credits\f[R].
+.TP
+\f[CR]\-\-trash\f[R]
+Empty the trash of the user and the trash of each mounted volume.
+Cannot be combined with targets, \f[CR]\-\-free\-space\f[R],
+\f[CR]\-\-keep\f[R] or \f[CR]\-\-mode\f[R].
+Refused when run as root.
+.TP
+\f[CR]\-\-free\-space\f[R] \f[I]dir\f[R]
+Overwrite the free space of the filesystem that contains \f[I]dir\f[R].
+The default is 1 pass.
+Cannot be combined with targets, \f[CR]\-\-trash\f[R],
+\f[CR]\-\-keep\f[R], \f[CR]\-\-mode\f[R], \f[CR]\-\-verify\f[R] or
+\f[CR]\-\-force\f[R].
+Refused when run as root.
+.TP
+\f[CR]\-\-confirm\f[R]
+Ask for a \f[CR][y/N]\f[R] answer before the operation starts.
+Without a terminal, the operation is canceled.
+With \f[B]SMOG_USE_GUI=1\f[R], the window asks instead.
+Block devices always ask for a typed phrase, see BLOCK DEVICES.
+.TP
+\f[CR]\-\-dry\-run\f[R]
+Show what would be done without changing anything.
+Cannot be combined with \f[CR]\-\-kill\f[R].
+.TP
+\f[B]\-n\f[R], \f[CR]\-\-iterations\f[R] \f[I]N\f[R]
+Exact number of overwrite passes, from 1 to 100.
+The default is 3 for files and folders, and 1 for block devices and free
+space.
+For block devices, passes only apply in overwrite mode.
+.TP
+\f[CR]\-\-verify\f[R]
+Read the last pass back and compare it before the file is removed.
+Only the last pass is read back, after the kernel is asked to drop the
+cached pages of the file.
+Cannot be combined with \f[CR]\-\-free\-space\f[R].
+For block devices, it requires overwrite mode.
+.TP
+\f[CR]\-\-force\f[R]
+Also destroy read\-only files.
+When opening the file for writing fails with a permission error,
+\f[B]smog\f[R] adds owner read and write permission first.
+Cannot be combined with \f[CR]\-\-free\-space\f[R].
+.TP
+\f[CR]\-\-keep\f[R]
+Overwrite the content but keep the file, with the same size and
+permissions.
+Long form only.
+Cannot be combined with \f[CR]\-\-trash\f[R], \f[CR]\-\-free\-space\f[R]
+or \f[CR]\-\-mode\f[R].
+.TP
+\f[CR]\-\-mode\f[R] \f[I]MODE\f[R]
+Block device wipe mode: \f[B]overwrite\f[R] or \f[B]discard\f[R].
+Only applies to block devices.
+Without it, an SSD that supports discard is discarded, unless
+\f[B]\-n\f[R] or \f[CR]\-\-verify\f[R] is given.
+Any other device is overwritten.
+Cannot be combined with \f[CR]\-\-trash\f[R] or
+\f[CR]\-\-free\-space\f[R].
+.TP
+\f[CR]\-\-json\f[R]
+Write a JSON report to stdout after the operation.
+Messages go to stderr.
+.TP
+\f[B]\-k\f[R], \f[CR]\-\-kill\f[R]
+Close the terminal after everything succeeds.
+Only works in a terminal.
+Cannot be combined with \f[CR]\-\-dry\-run\f[R].
+.TP
+\f[CR]\-\-completions\f[R] \f[I]shell\f[R]
+Print a shell completion script to stdout, for example for
+\f[B]bash\f[R], \f[B]zsh\f[R] or \f[B]fish\f[R].
+Cannot be combined with other operations.
+.TP
+\f[B]\-c\f[R], \f[CR]\-\-credits\f[R]
+Show the credits, the license and the project page.
+Cannot be combined with other operations.
+.TP
+\f[B]\-h\f[R], \f[CR]\-\-help\f[R]
+Show the help.
+.TP
+\f[B]\-V\f[R], \f[CR]\-\-version\f[R]
+Show the version.
+.SH BLOCK DEVICES
+When a target is a block device, \f[B]smog\f[R] runs in disk\-wipe mode
+with these rules:
+.IP \(bu 2
+Wiping needs root.
+Dry runs do not need root.
+.IP \(bu 2
+Refused devices:
+.RS 2
+.IP \(bu 2
+a device that is mounted
+.IP \(bu 2
+an active swap device
+.IP \(bu 2
+a device below an in\-use layer, such as LUKS, LVM or RAID
+.IP \(bu 2
+a device on the disk that holds \f[CR]/\f[R]
+.IP \(bu 2
+a read\-only device, or a device with no medium or no capacity
+.RE
+.IP \(bu 2
+The device is opened exclusively.
+The kernel refuses it when another driver holds it, and it cannot be
+mounted during the wipe.
+.IP \(bu 2
+The device type (HDD or SSD) and the default mode are detected.
+Without \f[CR]\-\-mode\f[R], an SSD that supports discard is discarded,
+and other devices are overwritten.
+.IP \(bu 2
+Discard prints a warning.
+Discard tells the drive that the data is unused.
+The drive decides if and when the data is erased.
+.IP \(bu 2
+After a discard, \f[B]smog\f[R] reads samples of the device again.
+If the old data can still be read, the wipe fails and suggests
+\f[CR]\-\-mode overwrite\f[R].
+A sample check is not a proof of erasure.
+.IP \(bu 2
+Overwriting an SSD prints a warning that its spare blocks cannot be
+reached.
+.IP \(bu 2
+Before the wipe, \f[B]smog\f[R] shows the device, its type, model, size,
+partitions and the selected mode.
+.IP \(bu 2
+The operation needs a typed phrase:
+\f[CR]Type \(dqWIPE /dev/sdX\(dq to continue\f[R].
+The phrase is typed in the window when \f[B]SMOG_USE_GUI=1\f[R] is set.
+Without a terminal or a window, the wipe is refused.
+.IP \(bu 2
+Block devices cannot be combined with files or folders.
+\f[CR]\-\-keep\f[R] and \f[CR]\-\-force\f[R] do not apply to block
+devices.
+\f[CR]\-\-verify\f[R] and \f[B]\-n\f[R] require overwrite mode.
+.SH LIMITS
+.IP \(bu 2
+\f[B]Copy\-on\-write and log\-structured filesystems\f[R] (such as
+btrfs, zfs, bcachefs and f2fs) write new data to other blocks.
+Old blocks may remain until they are reused.
+Snapshots or other copies made by the filesystem can keep the data.
+\f[B]smog\f[R] warns when a file is on one of these filesystems.
+.IP \(bu 2
+\f[B]SSDs and flash storage\f[R] may remap writes and keep spare blocks
+that overwriting cannot reach.
+\f[B]smog\f[R] warns when a file is on an SSD.
+.IP \(bu 2
+\f[B]Hard links\f[R]: the content is overwritten for every name of the
+file, but only the name that was given is removed.
+.IP \(bu 2
+\f[B]Free space\f[R] wiping does not reach blocks reserved for root,
+filesystem metadata, unused space inside existing files, or SSD spare
+blocks.
+The filesystem stays full until the operation ends, so other programs
+may fail to write meanwhile.
+.IP \(bu 2
+\f[CR]\-\-verify\f[R] reads back only the last pass.
+.IP \(bu 2
+\f[B]Devices\f[R] in discard mode depend on the drive.
+The drive decides if and when the data is erased.
+.SH EXIT STATUS
+.TP
+\f[B]0\f[R]
+Everything was done.
+.TP
+\f[B]1\f[R]
+Something failed, was skipped or was canceled.
+.TP
+\f[B]2\f[R]
+Invalid usage.
+.SH ENVIRONMENT
+.TP
+\f[B]SMOG_USE_GUI\f[R]=1
+Use a built\-in window for confirmation, progress and result.
+It needs a Wayland or X11 session.
+Without one, \f[B]smog\f[R] prints an error, exits with status 1 and
+does not touch anything.
+.TP
+\f[B]SMOG_USE_PROGRESSBAR\f[R]=1
+Use one terminal progress bar for the total number of files.
+It takes precedence over \f[B]SMOG_USE_GUI\f[R].
+.TP
+\f[B]SMOG_THREADS\f[R]=\f[I]N\f[R]
+Number of files processed at the same time.
+The default is the number of CPUs.
+Values that are not a positive number are ignored.
+.TP
+\f[B]NO_COLOR\f[R]=1
+Disable colors.
+Any non\-empty value disables them.
+.SH EXAMPLES
+Remove a file without confirmation:
+.IP
+.EX
+smog file.txt
+.EE
+.PP
+Show what would be destroyed, without changing anything:
+.IP
+.EX
+smog my_folder \-\-dry\-run
+.EE
+.PP
+Remove a folder after a confirmation:
+.IP
+.EX
+smog my_folder \-\-confirm
+.EE
+.PP
+Remove files in batch with glob patterns:
+.IP
+.EX
+smog \(aq*.txt\(aq
+smog \(aqmy/folder/*.txt\(aq
+.EE
+.PP
+Five passes, then read the last pass back before removing the file:
+.IP
+.EX
+smog secret.txt \-n 5 \-\-verify
+.EE
+.PP
+Overwrite the content but keep the file, with the same size:
+.IP
+.EX
+smog secret.txt \-\-keep
+.EE
+.PP
+Destroy a read\-only file that you own:
+.IP
+.EX
+smog \-\-force readonly.txt
+.EE
+.PP
+Empty the trash, with or without confirmation:
+.IP
+.EX
+smog \-\-trash
+smog \-\-trash \-\-confirm
+.EE
+.PP
+Overwrite the free space of the filesystem that contains your home
+directory, with two passes:
+.IP
+.EX
+smog \-\-free\-space \(ti \-n 2
+.EE
+.PP
+Write a JSON report for scripts:
+.IP
+.EX
+smog \-\-json file.txt > report.json
+.EE
+.PP
+Print a shell completion script:
+.IP
+.EX
+smog \-\-completions bash > smog.bash
+.EE
+.PP
+Wipe a block device (root only):
+.IP
+.EX
+sudo smog /dev/sdX
+sudo smog /dev/sdX \-\-mode overwrite
+sudo smog /dev/sdX \-\-mode discard
+.EE
+.SH SEE ALSO
+The project page at https://orbitbits.com/smog and the source at
+https://github.com/orbitbits/smog.
+The help text is available with \f[CR]smog \-\-help\f[R].
+.SH LICENSE
+smog is free software.
+It is licensed under the GNU General Public License, version 3 only
+(GPL\-3.0\-only).
+The license does not cover the name and the logo of smog.
+See TRADEMARK_POLICY.md in the source.
+.PP
+This program comes with ABSOLUTELY NO WARRANTY.
+See the license text for details.
+.SH AUTHORS
+William C. Canin \c
+.UR https://williamcanin.orbitbits.com
+.UE \c
+\&.
+Maintained by OrbitBits.

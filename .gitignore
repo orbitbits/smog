@@ -19,3 +19,10 @@
 tmp/
 git-cliff-*/
 # ANNOTATIONS.txt
+
+# Release files: make dist, make deb, make rpm
+/dist
+
+# Tools installed by the CI
+/.tools
+/release-notes.md
