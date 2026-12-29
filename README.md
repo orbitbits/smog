@@ -113,7 +113,23 @@ sudo dnf config-manager addrepo \
 sudo dnf install smog
 ```
 
-### Arch Linux (AUR)
+### Arch Linux (pacman)
+
+```sh
+# Import GPG key
+curl -fsSL https://packages.orbitbits.com/keys/orbitbits.gpg -o /tmp/orbitbits.gpg
+sudo pacman-key --add /tmp/orbitbits.gpg
+sudo pacman-key --lsign-key DE28149E82A46E5182C42E716FC4906130203368
+
+# Add repository
+curl -fsSL https://packages.orbitbits.com/arch/orbitbits.conf | sudo tee -a /etc/pacman.conf
+
+# Install
+sudo pacman -Syu
+sudo pacman -S smog
+```
+
+The package is also available in the AUR as `smog-bin`:
 
 ```sh
 yay -S smog-bin
@@ -339,6 +355,9 @@ sudo apt remove smog
 sudo dnf remove smog
 
 # Arch Linux
+sudo pacman -R smog
+
+# Arch Linux (AUR package)
 sudo pacman -R smog-bin
 ```
 

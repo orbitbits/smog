@@ -37,5 +37,8 @@ sudo apt remove smog
 sudo dnf remove smog
 
 # Arch Linux
+sudo pacman -R smog
+
+# Arch Linux (AUR package)
 sudo pacman -R smog-bin
 ```

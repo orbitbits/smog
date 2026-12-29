@@ -70,6 +70,24 @@ sudo dnf config-manager addrepo \
 sudo dnf install smog
 ```
 
+## Arch Linux (pacman)
+
+The pacman package is published in the OrbitBits package repository.
+
+```sh
+# Import GPG key
+curl -fsSL https://packages.orbitbits.com/keys/orbitbits.gpg -o /tmp/orbitbits.gpg
+sudo pacman-key --add /tmp/orbitbits.gpg
+sudo pacman-key --lsign-key DE28149E82A46E5182C42E716FC4906130203368
+
+# Add repository
+curl -fsSL https://packages.orbitbits.com/arch/orbitbits.conf | sudo tee -a /etc/pacman.conf
+
+# Install
+sudo pacman -Syu
+sudo pacman -S smog
+```
+
 ## Arch Linux (AUR)
 
 The AUR package `smog-bin` installs the release binary. In this example, using `yay`:
@@ -78,7 +96,7 @@ The AUR package `smog-bin` installs the release binary. In this example, using `
 yay -S smog-bin
 ```
 
-> Note: the only official package is `smog-bin` in the AUR. Other packages with the same name are not part of the OrbitBits project.
+> Note: the official packages are `smog` in the OrbitBits repository and `smog-bin` in the AUR. Only one of them can be installed at a time. Other packages with the same name are not part of the OrbitBits project.
 
 ## Building from source
 
