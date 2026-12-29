@@ -12,7 +12,7 @@ Decisões em vigor:
 - A janela usa Iced com renderização por software; as bibliotecas gráficas são opcionais
 - Sem tela disponível, o modo janela não toca em nada
 - A versão vem só do `Cargo.toml`; o changelog vem dos commits
-- Os pacotes deb e rpm levam o mesmo binário da release
+- Os pacotes deb, rpm e do Arch levam o mesmo binário da release
 
 Ao mudar uma decisão, atualize esta lista na mesma tarefa. Quando este arquivo e o
 código divergirem, vale o código.

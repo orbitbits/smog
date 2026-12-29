@@ -1,6 +1,6 @@
 ---
 name: release-packaging
-description: Versions, changelog, signed releases on GitHub, DEB and RPM packages, the installer and the workflows of Smog. Use when changing the version, cliff.toml, packaging/, tools/, the Makefile or the .github/ workflows.
+description: Versions, changelog, signed releases on GitHub, DEB, RPM and Arch packages, the installer and the workflows of Smog. Use when changing the version, cliff.toml, packaging/, tools/, the Makefile or the .github/ workflows.
 ---
 
 # Release and packaging
@@ -15,7 +15,7 @@ description: Versions, changelog, signed releases on GitHub, DEB and RPM package
 | Site documentation | `docs/site/<version>/` | `make docs-version` |
 | `LICENSE-THIRD-PARTY.md` | `Cargo.lock` | `make third-party` |
 | Binary | `smog/` | `make dist` |
-| DEB and RPM | `packaging/` and the binary in `dist/` | `make deb`, `make rpm` |
+| DEB, RPM and Arch | `packaging/` and the binary in `dist/` | `make deb`, `make rpm`, `make arch` |
 
 ## What happens on main
 
@@ -42,9 +42,11 @@ asks.
 - The DEB uses `xz`: `lintian` rejects the `zstd` that Ubuntu uses by default.
 - The window libraries stay optional: Smog works on servers without them.
 - A new file in a package goes into `packaging/build.sh`, `packaging/rpm/smog.spec`
-  and `packaging/smoke.sh`.
-- Keep the artifact names `smog-deb` and `smog-rpm`: `orbitbits/packaging` receives
-  them. Its `tools/config/publishers.yml` must list this repository.
+  and `packaging/smoke.sh`. `packaging/arch/PKGBUILD.in` copies whatever `build.sh`
+  prepared.
+- The Arch package `smog` is not the AUR package `smog-bin`, which lives in `smog-aur`.
+- Keep the artifact names `smog-deb`, `smog-rpm` and `smog-arch`:
+  `orbitbits/packaging` receives them. Its `tools/config/publishers.yml` must list this repository.
 - Workflows: minimum `permissions`, no secret in jobs that run on pull requests,
   external values through `env`, never inside the script text.
 - Signing happens only in CI. Never ask for, read or print the key.

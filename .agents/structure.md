@@ -23,7 +23,7 @@ smog/src/
 smog/tests/       testes do binário
 docs/site/        documentação por versão, publicada no site
 docs/man/         man page (fonte em Markdown)
-packaging/        pacotes deb e rpm
+packaging/        pacotes deb, rpm e do Arch
 tools/linux.sh    instalador
 tools/scripts/    scripts usados pelo Makefile e pelo CI
 ```

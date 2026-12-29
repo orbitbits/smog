@@ -29,7 +29,7 @@ smog/             Rust crate: src/ (the program) and tests/ (integration tests)
 docs/man/         Man page source (smog.md) and the generated page (dist/smog.1)
 docs/site/        Documentation published on orbitbits.com, one folder per version
 docs/tutorials/   Notes for maintainers
-packaging/        Debian and RPM packaging: build.sh, check.sh, smoke.sh and package files
+packaging/        Debian, RPM and Arch packaging: build.sh, check.sh, smoke.sh and package files
 tools/linux.sh    Installer script published at orbitbits.com/smog/linux.sh
 tools/scripts/    Helper scripts used by the Makefile and the CI
 hooks/            Git hooks (pre-commit and commit-msg)
@@ -63,7 +63,8 @@ Run `make` without arguments to list the targets.
 | `make dist` | Copy the release binary to `dist/` and write `SHA256SUMS` |
 | `make deb` | Build the Debian package in `dist/` |
 | `make rpm` | Build the RPM package in `dist/` |
-| `make lint-packages` | Run `lintian` and `rpmlint` in containers |
+| `make arch` | Build the Arch Linux package in `dist/` |
+| `make lint-packages` | Run `lintian`, `rpmlint` and `namcap` in containers |
 | `make test-packages` | Install, run and remove the packages in containers |
 | `make clean` | Remove `target/` and `dist/` |
 
@@ -108,9 +109,10 @@ Build the packages from the release binary:
 ```sh
 make deb
 make rpm
+make arch
 ```
 
-`make deb` and `make rpm` build the release binary with `make dist` first. A package carries exactly the binary in `dist/`. The packaging script uses a container when `dpkg-deb` or `rpmbuild` is not installed.
+`make deb`, `make rpm` and `make arch` build the release binary with `make dist` first. A package carries exactly the binary in `dist/`. The packaging script uses a container when `dpkg-deb`, `rpmbuild` or `makepkg` is not installed.
 
 Check the packages:
 
@@ -135,11 +137,11 @@ A release is made from `main`. The steps are:
 
 2. Commit the changes and merge them into `main`.
 
-3. The `release.yml` workflow runs on the push to `main`. When the version has no tag yet, it runs the checks, builds the binary, signs `SHA256SUMS`, creates the tag `v<version>` and the GitHub release. It then asks the packaging repository to publish the DEB and RPM packages.
+3. The `release.yml` workflow runs on the push to `main`. When the version has no tag yet, it runs the checks, builds the binary, signs `SHA256SUMS`, creates the tag `v<version>` and the GitHub release. It then asks the packaging repository to publish the DEB, RPM and Arch packages.
 
 The release binary is built on the `ubuntu-22.04` runner, so it needs glibc 2.35 or newer.
 
-If the `ORBITBITS_PACKAGING_TOKEN` secret is missing, the GitHub release is still made, but the DEB and RPM packages are not published. After you set the secret, run the "Publish DEB and RPM" job again.
+If the `ORBITBITS_PACKAGING_TOKEN` secret is missing, the GitHub release is still made, but the DEB, RPM and Arch packages are not published. After you set the secret, run the "Publish DEB, RPM and Arch packages" job again.
 
 A version that already has a tag is not released again.
 
@@ -150,7 +152,7 @@ Releases exist only on GitHub. Run `make sync-release` on `main` after the GitHu
 The workflows use these secrets. Set them in the repository settings. Never print them or commit them.
 
 - `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE`, `GPG_KEY_ID`: sign `SHA256SUMS` in the release job.
-- `ORBITBITS_PACKAGING_TOKEN`: asks the packaging repository to publish the DEB and RPM packages.
+- `ORBITBITS_PACKAGING_TOKEN`: asks the packaging repository to publish the DEB, RPM and Arch packages.
 - `ORBITBITS_SITE_TOKEN` (optional): asks the website to rebuild when `docs/site/` changes.
 - `GIST_TOKEN` (optional): updates the CI and version badges.
 
