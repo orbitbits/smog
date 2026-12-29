@@ -41,7 +41,8 @@ Write for the person who will change this in a year, in a hurry.
 - `#!/usr/bin/env sh` with `set -eu`, or `bash` with `set -euo pipefail`.
 - Quote every variable. Use `mktemp` for temporary files.
 - `tools/linux.sh` is piped into `sh`: POSIX only, everything inside functions, and
-  `main "$@"` on the last line. The website keeps an identical copy.
+  `main "$@"` on the last line. The website downloads it from `main` at build time,
+  so a change is published without a release.
 - Logic lives in `tools/scripts/` or `packaging/`; the Makefile and the workflows
   call it, so that it also runs locally.
 - `make lint-scripts` must pass.
