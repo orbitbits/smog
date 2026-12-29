@@ -196,7 +196,7 @@ jobs:
             "dist/smog-$VERSION-linux-x86_64" dist/SHA256SUMS dist/SHA256SUMS.sig
 
   # orbitbits/packaging refuses a run with failed jobs and downloads the artifacts
-  # smog-deb and smog-rpm from it, so this must be the last job.
+  # smog-deb and smog-rpm from it, so only notify-site, which never fails, runs after it.
   publish-packages:
     name: Publish DEB and RPM
     needs: publish
@@ -222,3 +222,11 @@ jobs:
               -f "client_payload[run_id]=$GITHUB_RUN_ID" \
               -f "client_payload[artifact_pattern]=smog-$format"
           done
+
+  notify-site:
+    name: Update orbitbits.com
+    needs: publish-packages
+    permissions: {}
+    uses: ./.github/workflows/docs.yml
+    secrets:
+      ORBITBITS_SITE_TOKEN: ${{ secrets.ORBITBITS_SITE_TOKEN }}
