@@ -10,7 +10,7 @@ REMOTES := $(shell git remote 2>/dev/null)
 
 .PHONY: help version build release check fmt fmt-check clippy test tests lint-scripts \
 	audit deny man docs-version docs-version-check third-party changelog generated-check \
-	dist deb rpm packages lint-packages test-packages bump hooks clean \
+	dist deb rpm arch packages lint-packages test-packages bump hooks clean \
 	sync-release push push-lease
 
 help: ## Show this help
@@ -91,15 +91,20 @@ deb: dist ## Build the Debian package
 rpm: dist ## Build the RPM package
 	packaging/build.sh rpm
 
-packages: deb rpm ## Build both packages
+arch: dist ## Build the Arch Linux package
+	packaging/build.sh arch
 
-lint-packages: ## Run lintian and rpmlint (container)
+packages: deb rpm arch ## Build the three packages
+
+lint-packages: ## Run lintian, rpmlint and namcap (container)
 	packaging/check.sh lint deb
 	packaging/check.sh lint rpm
+	packaging/check.sh lint arch
 
 test-packages: ## Install, run and remove the packages (container)
 	packaging/check.sh test deb
 	packaging/check.sh test rpm
+	packaging/check.sh test arch
 
 clean: ## Remove target/ and dist/
 	cargo clean

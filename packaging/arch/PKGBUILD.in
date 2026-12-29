@@ -1,0 +1,26 @@
+# Maintainer: William Canin <hello.williamcanin@gmail.com>
+# Built by packaging/build.sh, which prepares the files in root/.
+
+pkgname=smog
+pkgver=@VERSION@
+pkgrel=@PKGREL@
+pkgdesc="Secure data erasure for files, folders and block devices"
+arch=('x86_64')
+url="https://orbitbits.com/smog"
+license=('GPL-3.0-only')
+depends=('glibc' 'libgcc')
+optdepends=(
+  'libxkbcommon: window mode (SMOG_USE_GUI=1)'
+  'wayland: window mode on Wayland'
+  'libx11: window mode on X11'
+  'libxcursor: window mode on X11'
+  'libxi: window mode on X11'
+  'libxkbcommon-x11: window mode on X11'
+)
+conflicts=('smog-bin')
+# The binary is already built and stripped.
+options=('!strip' '!debug')
+
+package() {
+  cp -a "$startdir/root/." "$pkgdir/"
+}
